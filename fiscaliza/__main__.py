@@ -5,9 +5,13 @@ import re
 import sys
 from pathlib import Path
 
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
 from fiscaliza import banco as bd
 from fiscaliza import cadastro, carga
 from fiscaliza.coletores import COLETORES
+from fiscaliza.modelos import Coleta, Contrato, Pessoa, Prefeitura, ServidorMes
 
 
 def _mes(valor: str) -> str:
@@ -48,7 +52,7 @@ def main(argumentos: list[str] | None = None) -> int:
             parser.error(f"prefeitura não cadastrada; opções: {', '.join(prefeituras)}")
         return _coletar(parser, banco, prefeituras[opcoes.prefeitura], opcoes)
     finally:
-        banco.close()
+        banco.dispose()
 
 
 def _coletar(parser, banco, prefeitura, opcoes) -> int:
@@ -79,26 +83,37 @@ def _coletar(parser, banco, prefeitura, opcoes) -> int:
     return 1 if falhas else 0
 
 
-def _resumo(banco) -> int:
-    if not banco.execute("SELECT 1 FROM coleta WHERE situacao = 'ok'").fetchone():
-        print("Nenhum dado coletado ainda")
-    for linha in banco.execute(
-        "SELECT p.nome, count(*) AS total, sum(c.inicio IS NULL) AS sem_inicio,"
-        " sum(coalesce(c.valor_centavos, 0) = 0) AS sem_valor,"
-        " sum(f.documento IS NULL) AS sem_documento"
-        " FROM contrato c LEFT JOIN pessoa f ON f.id = c.fornecedor_id"
-        " JOIN prefeitura p ON p.ibge = c.prefeitura_ibge GROUP BY p.ibge"
-    ):
-        print(
-            f"{linha['nome']}: {linha['total']} contratos,"
-            f" {linha['sem_inicio']} sem data de início, {linha['sem_valor']} sem valor,"
-            f" {linha['sem_documento']} sem CNPJ ou CPF"
+def _resumo(banco: Engine) -> int:
+    contratos = (
+        select(
+            Prefeitura.nome,
+            func.count().label("total"),
+            func.count().filter(Contrato.inicio.is_(None)).label("sem_inicio"),
+            func.count().filter(func.coalesce(Contrato.valor_centavos, 0) == 0).label("sem_valor"),
+            func.count().filter(Pessoa.documento.is_(None)).label("sem_documento"),
         )
-    for linha in banco.execute(
-        "SELECT p.nome, s.mes, count(*) AS total FROM servidor_mes s"
-        " JOIN prefeitura p ON p.ibge = s.prefeitura_ibge GROUP BY p.ibge, s.mes ORDER BY 1, 2"
-    ):
-        print(f"{linha['nome']}: {linha['total']} servidores em {linha['mes']}")
+        .select_from(Contrato)
+        .join(Prefeitura, Prefeitura.ibge == Contrato.prefeitura_ibge)
+        .outerjoin(Contrato.fornecedor)
+        .group_by(Prefeitura.ibge)
+    )
+    servidores = (
+        select(Prefeitura.nome, ServidorMes.mes, func.count().label("total"))
+        .join(Prefeitura, Prefeitura.ibge == ServidorMes.prefeitura_ibge)
+        .group_by(Prefeitura.ibge, ServidorMes.mes)
+        .order_by(Prefeitura.nome, ServidorMes.mes)
+    )
+    with Session(banco) as sessao:
+        if not sessao.scalar(select(Coleta.id).where(Coleta.situacao == "ok").limit(1)):
+            print("Nenhum dado coletado ainda")
+        for linha in sessao.execute(contratos):
+            print(
+                f"{linha.nome}: {linha.total} contratos,"
+                f" {linha.sem_inicio} sem data de início, {linha.sem_valor} sem valor,"
+                f" {linha.sem_documento} sem CNPJ ou CPF"
+            )
+        for linha in sessao.execute(servidores):
+            print(f"{linha.nome}: {linha.total} servidores em {linha.mes}")
     return 0
 
 

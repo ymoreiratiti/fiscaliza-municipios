@@ -1,6 +1,7 @@
 import html
 import io
 import json
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -78,15 +79,19 @@ def ambiente(tmp_path, monkeypatch):
                 pacote.writestr(f"{c['id']}.html", pagina_detalhe(c))
 
     monkeypatch.setattr(abaco, "baixar", baixar)
-    banco = bd.abrir(tmp_path / "t.db")
+    motor = bd.abrir(tmp_path / "t.db")
+    # Os testes conferem o banco por fora do ORM.
+    banco = sqlite3.connect(tmp_path / "t.db")
+    banco.row_factory = sqlite3.Row
     yield (
         banco,
         portal,
         lambda conjunto, periodo="2026", completo=False: carga.coletar(
-            banco, PREFEITURA, conjunto, periodo, tmp_path, completo
+            motor, PREFEITURA, conjunto, periodo, tmp_path, completo
         ),
     )
     banco.close()
+    motor.dispose()
 
 
 def test_contrato_padronizado_com_cnpj_e_link_da_fonte(ambiente):

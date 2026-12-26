@@ -51,6 +51,20 @@ Cada registro guarda o link da página onde pode ser conferido (`registro_bruto.
 origem guarda a data da coleta. Quando a página não abre direto no registro, `consulta` diz quais filtros
 preencher. Um indício só chega ao site se for aprovado e tiver ao menos uma fonte.
 
+## Mudar o banco
+
+As tabelas são classes do SQLAlchemy em `fiscaliza/modelos.py`, e cada mudança é uma migration do Alembic
+em `fiscaliza/migracoes/versions/`. O programa aplica as migrations pendentes sempre que abre o banco.
+
+Para mudar uma tabela, altere a classe e gere a migration a partir de um banco atualizado:
+
+```sh
+python -m fiscaliza resumo
+alembic revision --autogenerate --rev-id 0002 -m "o que mudou"
+```
+
+Leia o arquivo gerado antes de usar. O Alembic não percebe mudanças em views nem em `CHECK`.
+
 ## Como incluir uma prefeitura
 
 Se o portal for de um provedor já atendido, acrescente uma entrada em `prefeituras.toml`. Os nomes das

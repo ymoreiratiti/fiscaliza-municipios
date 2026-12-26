@@ -3,7 +3,7 @@ name = "fiscaliza-municipios"
 version = "0.1.0"
 description = "Coleta e cruza dados de transparência de prefeituras"
 requires-python = ">=3.12"
-dependencies = ["playwright==1.66.1", "xlrd==2.0.2"]
+dependencies = ["alembic==1.20.1", "playwright==1.66.1", "sqlalchemy==2.1.10", "xlrd==2.0.2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "xlwt"]
@@ -16,7 +16,11 @@ build-backend = "setuptools.build_meta"
 include = ["fiscaliza*"]
 
 [tool.setuptools.package-data]
-fiscaliza = ["*.sql"]
+"fiscaliza.migracoes" = ["*.mako"]
+
+[tool.alembic]
+script_location = "%(here)s/fiscaliza/migracoes"
+prepend_sys_path = ["%(here)s"]
 
 [tool.ruff]
 line-length = 110
