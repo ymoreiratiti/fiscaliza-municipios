@@ -1,5 +1,6 @@
 """Painel local: revisar os casos, gerar o dossiê e registrar o envio. Não deve ser exposto na internet."""
 
+import secrets
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def criar(banco: Engine, dados: Path) -> Flask:
     app = Flask(__name__)
     # Só este computador. Recusar outro nome de servidor impede que um site aberto no navegador leia o painel.
     app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
-    app.secret_key = "avisos"  # assina só os avisos na tela; não há login nem sessão
+    app.secret_key = secrets.token_bytes()  # assina só os avisos na tela; não há login nem sessão
     app.jinja_env.filters.update(FILTROS)
     app.jinja_env.globals.update(situacoes=SITUACOES)
 

@@ -114,3 +114,11 @@ Leia o arquivo gerado antes de usar. O Alembic não percebe mudanças em views n
 Se o portal for de um provedor já atendido, acrescente uma entrada em `prefeituras.toml`. Os nomes das
 páginas podem variar. Se for de outro provedor, crie um módulo em `fiscaliza/coletores/` com as funções
 descritas em `fiscaliza/coletores/__init__.py`.
+
+## Licença
+
+[GNU AGPL](LICENSE), versão 3 ou posterior. Você pode usar, mudar e distribuir. Quem distribui uma versão, ou
+oferece uma versão modificada como serviço na rede, precisa abrir o código dela com a mesma licença.
+
+Os dados coletados não fazem parte do projeto. Não publique aqui a pasta `dados/`, dossiês, nem nomes de empresas ou
+pessoas apontadas em indícios, nem mesmo em issues e exemplos.
