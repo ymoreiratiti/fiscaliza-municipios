@@ -4,6 +4,7 @@
 {% macro conta(nota) %}
 <ul class="conta">{% for pontos, motivo in nota.parcelas %}<li><span class="numero">{{ "%+d" | format(pontos) }}</span> {{ motivo }}</li>{% endfor %}</ul>
 {% endmacro %}
+{% macro tipo_de_contratacao(c) %}{% if c.licitacao and c.licitacao.modalidade %}{% if c.licitacao.registro %}<a href="{{ c.licitacao.registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ c.licitacao.modalidade }} {{ c.licitacao.numero }}</a>{% else %}{{ c.licitacao.modalidade }} {{ c.licitacao.numero }}{% endif %}{% if c.licitacao.amparo %}<br><small>{{ c.licitacao.amparo }}</small>{% endif %}{% else %}não informado{% endif %}{% endmacro %}
 {% set destino = {'regra': caso.regra.codigo, 'ibge': caso.prefeitura.ibge, 'pessoa_id': caso.pessoa.id} %}
 <h1>{{ caso.nome }}</h1>
 <p>{% for p in caso.fornecedores %}{{ p.documento | documento }}{{ ", " if not loop.last }}{% endfor %}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
@@ -33,6 +34,18 @@
 </section>
 {% endfor %}
 {% endif %}
+
+<h2>Contratos</h2>
+<div class="rolagem">
+<table>
+  <thead><tr><th>Contrato</th>{% if caso.fornecedores | length > 1 %}<th>Fornecedor</th>{% endif %}<th>Objeto</th><th>Tipo de contratação</th><th>Início</th><th class="numero">Valor</th></tr></thead>
+  <tbody>
+  {% for c in caso.contratos %}
+  <tr><td><a href="{{ c.registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ c.numero }}</a></td>{% if caso.fornecedores | length > 1 %}<td>{{ c.fornecedor.nome }}</td>{% endif %}<td>{{ c.objeto or "não informado" }}</td><td>{{ tipo_de_contratacao(c) }}</td><td>{{ c.inicio | dia }}</td><td class="numero">{{ c.valor_centavos | reais }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
 
 <h2>Notas do caso</h2>
 <div class="notas">

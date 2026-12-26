@@ -59,6 +59,22 @@ def test_caso_mostra_soma_e_links_das_fontes(cliente):
     assert 'href="https://portaldatransparencia.gov.br/sancoes/consulta/77"' in texto
 
 
+def test_caso_e_dossie_mostram_o_tipo_de_contratacao(cliente, cruzamento):
+    cruzamento.sql.execute(
+        """INSERT INTO licitacao (id, prefeitura_ibge, fonte_id, numero, modalidade, amparo, registro_id)
+        SELECT 1, prefeitura_ibge, fonte_id, '7/2026', 'Credenciamento', 'Lei 14.133/2021, art. 79, I',
+        registro_id
+        FROM contrato WHERE numero = '0001/2026'"""
+    )
+    cruzamento.sql.execute("UPDATE contrato SET licitacao_id = 1 WHERE numero = '0001/2026'")
+    cruzamento.sql.commit()
+    revisar(cliente, *cliente.indicios)
+    enviar(cliente, cliente.caso + "/dossie")
+    for texto in (cliente.get(cliente.caso).text, cliente.get("/dossie/1.pdf").text):
+        assert texto.count("Credenciamento 7/2026") == 1 and "Lei 14.133/2021, art. 79, I" in texto
+        assert texto.count("<td>não informado</td>") >= 1, "o outro contrato não tem licitação ligada"
+
+
 def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):
     rota = cliente.caso + "/dossie"
     assert "Aprove ao menos um" in enviar(cliente, rota).text

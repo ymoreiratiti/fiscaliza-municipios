@@ -269,6 +269,8 @@ class Licitacao(Base):
     valor_centavos: Mapped[int | None]
     registro_id: Mapped[int | None] = _ref("registro_bruto.id")
 
+    registro: Mapped[RegistroBruto | None] = relationship()
+
 
 class Participante(Base):
     __tablename__ = "participante"
@@ -303,6 +305,7 @@ class Contrato(Base):
     registro_id: Mapped[int] = _ref("registro_bruto.id")
 
     fornecedor: Mapped[Pessoa | None] = relationship()
+    licitacao: Mapped[Licitacao | None] = relationship()
     registro: Mapped[RegistroBruto] = relationship()
     versoes: Mapped[list["ContratoVersao"]] = relationship()
 
