@@ -43,7 +43,11 @@ multiplicação das duas, com os casos descartados no fim.
 ## Tipo de contratação
 
 O painel e o dossiê mostram de onde veio cada contrato, com o link da licitação no tribunal de contas. "Não informado" quer
-dizer que o contrato não foi ligado a nenhuma.
+dizer que o contrato não foi ligado a nenhuma, em geral porque não está no arquivo do tribunal.
+
+A ligação exige o mesmo número, ano e contratado. Em consórcio, ou quando o portal não informa o fornecedor, vale o mesmo
+objeto no lugar do contratado. "De outro órgão" é a licitação feita por um consórcio público ou outra prefeitura, e usada por
+esta: o tribunal informa só o tipo e o número dela, sem os participantes.
 
 - **Com disputa:** pregão, concorrência, tomada de preços, convite, leilão e dispensa eletrônica.
 - **Sem disputa:** credenciamento, chamamento público, inexigibilidade, dispensa comum e adesão a ata.

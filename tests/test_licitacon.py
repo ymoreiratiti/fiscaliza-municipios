@@ -228,3 +228,70 @@ def test_liga_o_contrato_do_portal_a_licitacao(site, coletar, cruzamento):
     # Contrato que chega depois da licitação também é ligado.
     cruzamento.coletar_contratos(*contratos)
     assert cruzamento.sql.execute(ligados).fetchall() == esperado
+
+
+LIGADOS = """SELECT c.numero, l.modalidade, l.numero
+             FROM contrato c LEFT JOIN licitacao l ON l.id = c.licitacao_id ORDER BY 1"""
+
+
+def test_licitacao_de_outro_orgao_nao_se_confunde_com_a_da_prefeitura(site, ler, coletar, cruzamento):
+    da_prefeitura = site.dados.licitacao("2", A)
+    so_no_consorcio = {"NR_LICITACAO": "9", "ANO_LICITACAO": "2024", "CD_TIPO_MODALIDADE": "CPC"}
+    site.dados.contrato(da_prefeitura, A, "1", CNPJ_ORGAO_GERENCIADOR=PREFEITURA.cnpj)
+    site.dados.contrato(da_prefeitura, B, "2", CNPJ_ORGAO_GERENCIADOR=C, DS_OBJETO="Licenças de programa")
+    site.dados.contrato(so_no_consorcio, B, "3", CNPJ_CONSORCIO=C)
+    contratos = [
+        contrato(str(n), documento=doc, numero=f"000{n}/2026") for n, doc in enumerate((A, B, B), start=1)
+    ]
+    cruzamento.coletar_contratos(*contratos)
+    coletar()
+    assert cruzamento.sql.execute(LIGADOS).fetchall() == [
+        ("0001/2026", "Pregão eletrônico", "2/2026"),
+        ("0002/2026", "Pregão eletrônico", "2/2026, de outro órgão"),
+        ("0003/2026", "Credenciamento", "9/2024, de outro órgão"),
+    ]
+    de_fora = {r.url_fonte: r.dados["participantes"] for r in ler()}
+    assert de_fora[f"{LINK}contrato-2"] == []
+    assert coletar(publicado="2026-12-28").alterados == 0
+
+
+def test_consorcio_e_fornecedor_nao_informado_sao_ligados_pelo_objeto(site, coletar, cruzamento):
+    pregao = site.dados.licitacao("7", A)
+    objeto = "Obra na casa de bombas nº 9,  para atender a Administração Pública Municipal"
+    for numero in range(1, 5):
+        site.dados.contrato(pregao, A, str(numero), DS_OBJETO=objeto)
+    casos = [
+        (C, "CONSÓRCIO TESTE", objeto.upper()[:70]),
+        ("", "", objeto),
+        (B, "EMPRESA B", objeto),  # outra empresa com o mesmo número é divergência entre as fontes
+        (C, "CONSÓRCIO TESTE", "Outra obra"),
+    ]
+    contratos = [
+        contrato(str(n), documento=doc, numero=f"000{n}/2026", nome=nome or None)
+        for n, (doc, nome, _) in enumerate(casos, start=1)
+    ]
+    for registro, (_, _, texto) in zip(contratos, casos, strict=True):
+        registro.dados["objeto"] = texto
+    cruzamento.coletar_contratos(*contratos)
+    coletar()
+    assert [numero for _, _, numero in cruzamento.sql.execute(LIGADOS)] == ["7/2026", "7/2026", None, None]
+
+
+def test_versao_nova_do_programa_pode_reler_o_mesmo_arquivo(site, cruzamento, monkeypatch):
+    site.dados.licitacao("7", A)
+    argumentos = (cruzamento.motor, PREFEITURA, "99999", "2025", "2026-12-21", cruzamento.pasta)
+    coleta_id = carga.baixar_licitacoes(*argumentos)
+    carga.gravar_licitacoes(cruzamento.motor, coleta_id, cruzamento.pasta)
+    monkeypatch.setitem(licitacon.MODALIDADES, "PCE", ("Outro nome", True))
+    anterior = licitacon._registro
+
+    def outra_leitura(*partes):
+        registro = anterior(*partes)
+        registro.original["novo"] = "1"
+        return registro
+
+    monkeypatch.setattr(licitacon, "_registro", outra_leitura)
+    r = carga.gravar_licitacoes(cruzamento.motor, coleta_id, cruzamento.pasta)
+    assert (r.novos, r.alterados) == (0, 1)
+    contar = "SELECT modalidade, (SELECT count(*) FROM licitacao_versao) FROM licitacao"
+    assert cruzamento.sql.execute(contar).fetchall() == [("Outro nome", 1)]

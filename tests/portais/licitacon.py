@@ -53,11 +53,17 @@ class Dados:
             | {"NR_LOTE": lote, "TP_RESULTADO_LOTE": "A", "VL_HOMOLOGADO": valor}
         )
 
-    def contrato(self, chave, documento, numero, ano="2026", instrumento="C"):
+    def contrato(self, chave, documento, numero, ano="2026", instrumento="C", **campos):
         self.linhas["contrato"].append(
             chave
             | self.pessoa(documento)
-            | {"NR_CONTRATO": numero, "ANO_CONTRATO": ano, "TP_INSTRUMENTO": instrumento}
+            | {
+                "NR_CONTRATO": numero,
+                "ANO_CONTRATO": ano,
+                "TP_INSTRUMENTO": instrumento,
+                "LINK_LICITACON_CIDADAO": f"{LINK}contrato-{numero}",
+            }
+            | campos
         )
 
     def zipar(self, *tabelas) -> bytes:

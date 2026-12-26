@@ -36,6 +36,7 @@ from fiscaliza.modelos import (
     ServidorMes,
     Socio,
 )
+from fiscaliza.modelos import Prefeitura as PrefeituraNoBanco
 from fiscaliza.normalizar import nome_busca
 from fiscaliza.receita.carga import base_atual, mes_carregado
 from fiscaliza.receita.config import Config
@@ -168,7 +169,8 @@ def baixar_licitacoes(
 def gravar_licitacoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
     def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
         desde = coleta.periodo[:4]
-        registros = _ler(licitacon.ler(pasta / arquivo.caminho, desde))
+        cnpj = sessao.get_one(PrefeituraNoBanco, coleta.fonte.prefeitura_ibge).cnpj
+        registros = _ler(licitacon.ler(pasta / arquivo.caminho, desde, cnpj))
         resultado = _gravar_licitacoes(sessao, coleta.fonte, coleta.id, arquivo.id, desde, registros)
         _ligar_contratos(sessao, coleta.fonte.prefeitura_ibge)
         return resultado
@@ -436,11 +438,17 @@ def _gravar_licitacoes(sessao: Session, fonte: Fonte, coleta_id, arquivo_id, des
         else:
             resultado.alterados += 1
         participantes = campos.pop("participantes")
-        original = RegistroBruto(**_original(arquivo_id, registro))
+        original = licitacao.registro
+        if original is not None and original.arquivo_id == arquivo_id:
+            # O arquivo é o mesmo e só a leitura mudou, numa versão nova do programa: o dado não mudou.
+            for campo, valor in _original(arquivo_id, registro).items():
+                setattr(original, campo, valor)
+        else:
+            original = RegistroBruto(**_original(arquivo_id, registro))
+            licitacao.versoes.append(LicitacaoVersao(registro=original, coleta_id=coleta_id))
         campos |= {"registro": original, "ultima_coleta_id": coleta_id, "sumiu_em": None}
         for campo, valor in campos.items():
             setattr(licitacao, campo, valor)
-        licitacao.versoes.append(LicitacaoVersao(registro=original, coleta_id=coleta_id))
         sessao.add(licitacao)
         sessao.flush()
         _trocar_participantes(sessao, licitacao.id, participantes, pessoas)
@@ -491,17 +499,28 @@ def _ligar_contratos(sessao: Session, ibge: str) -> None:
         .join(RegistroBruto, RegistroBruto.id == Licitacao.registro_id)
         .where(Licitacao.prefeitura_ibge == ibge, Licitacao.sumiu_em.is_(None))
     )
-    de_onde = {
-        (int(numero), ano, _raiz(documento)): licitacao_id
-        for licitacao_id, original in sessao.execute(consulta)
-        for numero, ano, documento in original["contratos"]
-    }
+    de_onde, pelo_objeto = {}, {}
+    for licitacao_id, original in sessao.execute(consulta):
+        # Um arquivo gravado por uma versão anterior não traz o objeto.
+        for numero, ano, documento, *objeto in original["contratos"]:
+            de_onde[int(numero), ano, _raiz(documento)] = licitacao_id
+            if objeto and objeto[0]:
+                pelo_objeto[int(numero), ano, objeto[0]] = licitacao_id
     contratos = select(Contrato).filter_by(prefeitura_ibge=ibge).options(joinedload(Contrato.fornecedor))
     for contrato in sessao.scalars(contratos):
         numero, _, ano = contrato.numero.partition("/")
-        documento = contrato.fornecedor and contrato.fornecedor.documento
-        chave = (int(numero), ano, _raiz(documento)) if numero.isdigit() and documento else None
-        contrato.licitacao_id = de_onde.get(chave)
+        if not numero.isdigit():
+            contrato.licitacao_id = None
+            continue
+        fornecedor = contrato.fornecedor
+        documento = fornecedor and fornecedor.documento
+        licitacao_id = documento and de_onde.get((int(numero), ano, _raiz(documento)))
+        # O tribunal registra o consórcio no nome de uma das empresas, e o portal pode não informar o CNPJ.
+        # Nesses casos, vale o mesmo número com o mesmo objeto. Outra diferença de documento não é ignorada.
+        if not licitacao_id and (not documento or fornecedor.nome_busca.startswith("CONSORCIO ")):
+            objeto = licitacon.inicio_do_objeto(contrato.objeto)
+            licitacao_id = pelo_objeto.get((int(numero), ano, objeto))
+        contrato.licitacao_id = licitacao_id or None
 
 
 def _raiz(documento: str | None) -> str | None:

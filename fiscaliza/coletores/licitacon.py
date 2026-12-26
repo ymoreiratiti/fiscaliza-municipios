@@ -21,7 +21,7 @@ from pathlib import Path
 
 from fiscaliza import formatos
 from fiscaliza.coletores.registro import LayoutInesperado, Registro
-from fiscaliza.normalizar import centavos, data, documento, mascarar_cpfs, texto
+from fiscaliza.normalizar import centavos, data, documento, mascarar_cpfs, nome_busca, texto
 
 CONJUNTO = "licitacoes"
 URL_BASE = "https://dados.tce.rs.gov.br/"
@@ -56,6 +56,7 @@ MODALIDADES = {
 }
 HABILITACAO = {"H": "habilitado", "I": "inabilitado", "N": "não compareceu"}
 GLOBAL = "global"
+TAMANHO_DO_OBJETO = 50  # o portal da prefeitura corta o texto perto disso
 
 CHAVE = ["NR_LICITACAO", "ANO_LICITACAO", "CD_TIPO_MODALIDADE"]
 PESSOA = ["TP_DOCUMENTO", "NR_DOCUMENTO"]
@@ -75,7 +76,10 @@ COLUNAS = {
         *CHAVE, "NR_LOTE", "NR_ITEM", "TP_RESULTADO_ITEM", "VL_TOTAL_HOMOLOGADO", *PESSOA, *PESSOA_2,
     ],
     "item_prop": [*CHAVE, *PESSOA, "NR_LOTE", "NR_ITEM", "VL_TOTAL_ITEM"],
-    "contrato": [*CHAVE, "NR_CONTRATO", "ANO_CONTRATO", "TP_INSTRUMENTO", *PESSOA],
+    "contrato": [
+        *CHAVE, "NR_CONTRATO", "ANO_CONTRATO", "TP_INSTRUMENTO", *PESSOA, "DS_OBJETO", "CNPJ_CONSORCIO",
+        "CNPJ_ORGAO_GERENCIADOR", "LINK_LICITACON_CIDADAO",
+    ],
 }  # fmt: skip
 PACOTES = {"licitacao.csv.zip": "licitacao", "contrato.csv.zip": "contrato"}
 
@@ -108,10 +112,11 @@ def baixar(orgao: str, destino: Path) -> None:
 # --- Leitura ----------------------------------------------------------------
 
 
-def ler(caminho: Path, desde: str) -> Iterator[Registro]:
+def ler(caminho: Path, desde: str, cnpj: str | None = None) -> Iterator[Registro]:
     """Licitações do ano `desde` em diante e as mais antigas que ainda geraram contrato a partir dele.
 
-    Cada uma vem com os participantes, as propostas e os contratos.
+    Cada uma vem com os participantes, as propostas e os contratos. No fim vêm as feitas por outro órgão, como
+    um consórcio, das quais o arquivo só traz os contratos. `cnpj` é o da prefeitura.
     """
     with zipfile.ZipFile(caminho) as juntos:
         licitacoes, contratos = (zipfile.ZipFile(io.BytesIO(juntos.read(nome))) for nome in PACOTES)
@@ -132,11 +137,23 @@ def ler(caminho: Path, desde: str) -> Iterator[Registro]:
             nome: por_licitacao(nome)
             for nome in ("licitante", "proposta", "lote", "lote_prop", "item", "item_prop")
         }
-        tabelas["contrato"] = por_licitacao("contrato", contratos)
+        # A licitação de outro órgão tem o número dele, que pode ser igual ao de uma da prefeitura.
+        tabelas["contrato"], de_fora = defaultdict(list), defaultdict(list)
+        feitas = {_chave(linha) for _, linha in _linhas(licitacoes, "licitacao")}
+        for chave, linhas in por_licitacao("contrato", contratos).items():
+            for linha in linhas:
+                orgao = linha["CNPJ_CONSORCIO"] or linha["CNPJ_ORGAO_GERENCIADOR"]
+                if chave in feitas and orgao in ("", cnpj):
+                    tabelas["contrato"][chave].append(linha)
+                elif chave[0] and linha["TP_INSTRUMENTO"] == "C":
+                    de_fora[chave, orgao].append(linha)
+        numero = 1
         for numero, linha in _linhas(licitacoes, "licitacao"):
             if interessa(linha):
                 partes = {nome: grupos.get(_chave(linha), []) for nome, grupos in tabelas.items()}
                 yield _registro(numero, linha, partes, nomes)
+        for posicao, ((_, orgao), linhas) in enumerate(sorted(de_fora.items()), start=numero + 1):
+            yield _de_fora(posicao, orgao, linhas)
 
 
 def _linhas(pacote: zipfile.ZipFile, tabela: str) -> Iterator[tuple[int, dict[str, str]]]:
@@ -175,17 +192,8 @@ def _valor(valor: str) -> int | None:
 
 def _registro(numero: int, linha: dict[str, str], partes: dict[str, list[dict]], nomes: dict) -> Registro:
     codigo, ano, modalidade = _chave(linha)
-    # Um código novo não interrompe a carga. Sem saber se há disputa, as regras ignoram a licitação.
-    nome_modalidade, competitiva = MODALIDADES.get(modalidade, (modalidade, None))
-    link = linha["LINK_LICITACON_CIDADAO"]
-    if not link.startswith("https://"):
-        raise LayoutInesperado(f"Licitação {codigo}/{ano} sem o link do LicitaCon Cidadão")
+    nome_modalidade, competitiva = _modalidade(modalidade)
     participantes = _participantes(linha, partes, nomes)
-    contratos = sorted(
-        [int(c["NR_CONTRATO"]), c["ANO_CONTRATO"], documento(c["NR_DOCUMENTO"])[1]]
-        for c in partes["contrato"]
-        if c["TP_INSTRUMENTO"] == "C" and c["NR_CONTRATO"].isdigit()
-    )
     # O link traz um código de verificação que pode mudar sem a licitação ter mudado.
     original = {c: v for c, v in linha.items() if v and c != "LINK_LICITACON_CIDADAO"}
     return Registro(
@@ -193,7 +201,7 @@ def _registro(numero: int, linha: dict[str, str], partes: dict[str, list[dict]],
         original={
             "licitacao": mascarar_cpfs(original),
             "participantes": [_legivel(p) for p in participantes],
-            "contratos": contratos,
+            "contratos": _contratos(partes["contrato"]),
         },
         dados={
             "chave_fonte": f"{ano}-{modalidade}-{codigo}",
@@ -206,8 +214,65 @@ def _registro(numero: int, linha: dict[str, str], partes: dict[str, list[dict]],
             "valor_centavos": _valor(linha["VL_HOMOLOGADO"]) or _valor(linha["VL_LICITACAO"]),
             "participantes": participantes,
         },
-        url_fonte=link,
+        url_fonte=_link(linha),
     )
+
+
+def _de_fora(numero: int, orgao: str, contratos: list[dict[str, str]]) -> Registro:
+    """Licitação que não é da prefeitura. Os participantes e o fundamento legal ficam com quem a fez."""
+    primeiro = min(contratos, key=lambda c: (c["ANO_CONTRATO"], c["NR_CONTRATO"].zfill(10)))
+    codigo, ano, modalidade = _chave(primeiro)
+    nome_modalidade, competitiva = _modalidade(modalidade)
+    return Registro(
+        linha=numero,
+        original={
+            "licitacao": {**dict(zip(CHAVE, (codigo, ano, modalidade), strict=True)), "ORGAO": orgao},
+            "participantes": [],
+            "contratos": _contratos(contratos),
+        },
+        dados={
+            "chave_fonte": f"{ano}-{modalidade}-{codigo}-{orgao or 'outro'}",
+            "numero": f"{codigo}/{ano}, de outro órgão" if orgao else f"{codigo}/{ano}",
+            "modalidade": nome_modalidade,
+            "competitiva": competitiva,
+            "amparo": None,
+            "objeto": texto(mascarar_cpfs(primeiro["DS_OBJETO"])),
+            "data": None,
+            "valor_centavos": None,
+            "participantes": [],
+        },
+        url_fonte=_link(primeiro),
+    )
+
+
+def _modalidade(codigo: str) -> tuple[str, bool | None]:
+    """Um código novo não interrompe a carga. Sem saber se há disputa, as regras ignoram a licitação."""
+    return MODALIDADES.get(codigo, (codigo, None))
+
+
+def _link(linha: dict[str, str]) -> str:
+    link = linha["LINK_LICITACON_CIDADAO"]
+    if not link.startswith("https://"):
+        raise LayoutInesperado(f"Licitação {'/'.join(_chave(linha)[:2])} sem o link do LicitaCon Cidadão")
+    return link
+
+
+def _contratos(linhas: list[dict[str, str]]) -> list[list]:
+    """Número, ano, contratado e objeto, que é como se acha o contrato no portal da prefeitura."""
+    return sorted(
+        [
+            int(c["NR_CONTRATO"]),
+            c["ANO_CONTRATO"],
+            documento(c["NR_DOCUMENTO"])[1] or "",
+            inicio_do_objeto(c["DS_OBJETO"]),
+        ]
+        for c in linhas
+        if c["TP_INSTRUMENTO"] == "C" and c["NR_CONTRATO"].isdigit()
+    )
+
+
+def inicio_do_objeto(objeto: str | None) -> str:
+    return nome_busca(mascarar_cpfs(objeto or ""))[:TAMANHO_DO_OBJETO]
 
 
 def _participantes(linha: dict[str, str], partes: dict[str, list[dict]], nomes: dict) -> list[dict]:
