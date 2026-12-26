@@ -1,0 +1,14 @@
+# Uma entrada por prefeitura. O provedor escolhe o coletor em fiscaliza/coletores.
+
+[canoas]
+ibge = "4304606"
+nome = "Canoas"
+uf = "RS"
+cnpj = "88577416000118"
+provedor = "abaco"
+url_base = "https://sistemas.canoas.rs.gov.br/transparencia/servlet/"
+
+# Os nomes das páginas variam entre prefeituras do mesmo provedor.
+[canoas.paginas]
+contratos = "wmcontratos"
+servidores = "wmservidores?0"
