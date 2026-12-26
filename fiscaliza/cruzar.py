@@ -8,7 +8,7 @@ colunas de COLUNAS e pode usar a função nome_busca().
 faltou um dado para decidir: a linha entra na contagem de não avaliados e não vira indício.
 
 Uma linha opcional, `-- precisa: contratos, receita`, diz os dados que a regra exige. Sem ela, vale PRECISA.
-Quando a consulta muda só textos ou fatores e acha os mesmos indícios, com as mesmas chaves, a linha
+Quando a consulta nova acha tudo o que a anterior achava, com as mesmas chaves, a linha
 `-- continua: <sql_sha256 anterior>` mantém a versão e as revisões já feitas.
 O SQL olha todas as prefeituras, e `cruzar` guarda só os indícios da que foi pedida.
 """

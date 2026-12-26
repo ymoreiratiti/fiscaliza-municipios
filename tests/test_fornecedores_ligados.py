@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import LIGADOS, contrato, estabelecimento
+from conftest import LIGADOS, contrato, estabelecimento, socio
 
 from fiscaliza import carga, cruzar
 
@@ -169,3 +169,134 @@ def test_cpf_no_cadastro_e_mascarado(cruzamento):
     com_cpf = {"email": "12345678909@exemplo.invalid"}
     nota_do_par(cruzamento, com_cpf, com_cpf)
     assert "12345678909" not in "\n".join(cruzamento.sql.iterdump())
+
+
+def ligar_por_socios(cruzamento, *socios, cnpjs=(A, B), da_a=None, da_b=None):
+    contatos = {A: da_a or {}, B: da_b or {}}
+    cruzamento.carregar_receita(*(estabelecimento(c, **contatos.get(c, {})) for c in cnpjs), socios=socios)
+    cruzamento.ligar(*contratos(*cnpjs))
+    return {par: nota for par, (nota, _) in notas(cruzamento).items()}
+
+
+def resumo(cruzamento):
+    return cruzamento.sql.execute("SELECT resumo FROM indicio").fetchone()[0]
+
+
+PAR = "11111111|22222222"
+
+
+@pytest.mark.parametrize(
+    ("na_b", "nota"),
+    [
+        ({}, 60),
+        ({"nome": "  Maria  Exêmplo Zywiec"}, 60),
+        ({"qualificacao": "05"}, 40),  # administra uma e é sócia da outra
+        ({"documento": "***456780**"}, None),  # homônimo
+        ({"nome": "JOAO EXEMPLO"}, None),
+    ],
+)
+def test_socio_em_comum_liga_mesmo_sem_contato_igual(cruzamento, na_b, nota):
+    assert ligar_por_socios(cruzamento, socio(A), socio(B, **na_b)).get(PAR) == nota
+
+
+@pytest.mark.parametrize("documento", [None, "***000000**"])
+def test_socio_sem_cpf_que_identifique_nao_liga(cruzamento, documento):
+    assert ligar_por_socios(cruzamento, socio(A, documento=documento), socio(B, documento=documento)) == {}
+
+
+def test_socio_soma_com_o_contato(cruzamento):
+    assert ligar_por_socios(cruzamento, socio(A), socio(B), da_a=FONE, da_b=FONE) == {PAR: 90}
+    texto = resumo(cruzamento)
+    assert "mesmo sócio, MARIA EXEMPLO ZYWIEC (CPF ***456789**), Sócio-Administrador nas duas" in texto
+    assert "mesmo telefone" in texto
+
+
+def test_varios_socios_em_comum_aparecem_e_pontuam_uma_vez(cruzamento):
+    outro = {"nome": "JOAO EXEMPLO", "documento": "***111222**", "qualificacao": "22"}
+    socios = [socio(c) for c in (A, B)] + [socio(c, **outro) for c in (A, B)]
+    assert ligar_por_socios(cruzamento, *socios) == {PAR: 60}
+    assert "JOAO EXEMPLO" in resumo(cruzamento) and "MARIA EXEMPLO" in resumo(cruzamento)
+
+
+def test_empresa_socia_em_comum_e_empresa_socia_da_outra(cruzamento):
+    holding = {"nome": "HOLDING EXEMPLO", "documento": "99999999", "qualificacao": "22"}
+    assert ligar_por_socios(cruzamento, socio(A, **holding), socio(B, **holding)) == {PAR: 60}
+    assert "CNPJ 99.999.999" in resumo(cruzamento)
+
+
+def test_fornecedor_socio_de_outro(cruzamento):
+    # A de número maior é sócia da menor: a chave do par não muda com a direção.
+    assert ligar_por_socios(cruzamento, socio(A, nome="EMPRESA 2", documento=B[:8], qualificacao="22")) == {
+        PAR: 70
+    }
+    assert "EMPRESA 2 faz parte de EMPRESA 1, como Sócio" in resumo(cruzamento)
+
+
+def test_consorcio_e_cotas_em_tesouraria_nao_ligam(cruzamento):
+    consorciada = {"nome": "EMPRESA 1", "documento": A[:8], "qualificacao": "20"}
+    propria = socio(B, nome="EMPRESA 2", documento=B[:8], qualificacao="63")
+    assert ligar_por_socios(cruzamento, socio(B, **consorciada), propria) == {}
+
+
+def test_socio_de_muitas_empresas_vale_menos(cruzamento):
+    def nota(quantas, mes):
+        cruzamento.carregar_receita(
+            *(estabelecimento(c) for c in (A, B)),
+            *outras(quantas),
+            socios=[socio(c) for c in (A, B)] + [socio(f"{90000000 + i}000100") for i in range(quantas)],
+            mes=mes,
+        )
+        cruzamento.ligar(*contratos(A, B))
+        return notas(cruzamento)[PAR][0]
+
+    assert nota(48, "2026-12") == 60
+    assert nota(49, "2027-01") == 25
+
+
+def test_sobrenome_raro_so_reforca_par_ja_ligado(cruzamento):
+    parentes = [socio(A), socio(B, nome="JOSE ZYWIEC FILHO", documento="***111222**")]
+    assert ligar_por_socios(cruzamento, *parentes) == {}
+    assert ligar_por_socios(cruzamento, *parentes, da_a=FONE, da_b=FONE) == {}, (
+        "cadastro já copiado neste mês"
+    )
+    cruzamento.carregar_receita(*(estabelecimento(c, **FONE) for c in (A, B)), socios=parentes, mes="2027-01")
+    cruzamento.ligar(*contratos(A, B))
+    assert notas(cruzamento)[PAR][0] == 40
+    assert "ZYWIEC" not in resumo(cruzamento), "parentesco suposto não vai para o dossiê"
+
+    # Sobrenome comum no país não conta.
+    with cruzamento.sql:
+        cruzamento.sql.execute("UPDATE socio SET sobrenome_socios = 10001")
+    cruzar.cruzar(cruzamento.motor, LIGADOS, "0000000")
+    assert notas(cruzamento)[PAR][0] == 30
+
+
+def test_filiais_com_os_mesmos_socios_sao_um_fornecedor(cruzamento):
+    filial = A[:8] + "000202"
+    assert ligar_por_socios(cruzamento, socio(A), socio(B), cnpjs=(A, filial, B)) == {PAR: 60}
+
+
+def test_cadastro_copiado_sem_socios_e_buscado_de_novo_no_mesmo_mes(cruzamento):
+    """Quem atualiza o programa não precisa recarregar a Receita."""
+    ligar_por_socios(cruzamento, socio(A), socio(B))
+    with cruzamento.sql:
+        cruzamento.sql.executescript("DELETE FROM socio; UPDATE empresa SET socios = NULL;")
+    assert cruzamento.consultar_receita().total == 2
+    assert cruzamento.consultar_receita() is None
+    assert cruzamento.sql.execute("SELECT count(*) FROM socio").fetchone() == (2,)
+
+
+def test_revisao_da_versao_anterior_da_regra_continua(cruzamento):
+    nota_do_par(cruzamento, EMAIL, EMAIL)
+    (anterior,) = LIGADOS.continua
+    with cruzamento.sql:
+        cruzamento.sql.execute("UPDATE regra SET sql_sha256 = ?", [anterior])
+        cruzamento.sql.execute(
+            "INSERT INTO revisao (indicio_id, data, decisao, motivo) VALUES (1, 'd', 'aprovado', 'm')"
+        )
+    assert cruzar.cruzar(cruzamento.motor, LIGADOS, "0000000").novos == 0
+    ligada = (
+        "SELECT g.versao, g.ativa, r.decisao FROM indicio i"
+        " JOIN regra g ON g.id = i.regra_id JOIN revisao r ON r.indicio_id = i.id"
+    )
+    assert cruzamento.sql.execute(ligada).fetchall() == [(1, 1, "aprovado")]

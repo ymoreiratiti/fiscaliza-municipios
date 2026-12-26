@@ -1,4 +1,4 @@
-"""Procura fornecedores na base da Receita e conta quantas empresas do país usam os mesmos contatos.
+"""Procura fornecedores e sócios na base da Receita e conta quantas empresas usam os mesmos contatos.
 
 A contagem separa um contato próprio da empresa do de um prédio comercial, coworking ou escritório de
 contabilidade, que muitas empresas dividem sem nada de errado.
@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import duckdb
+
+from fiscaliza.receita.layout import nome_para_busca
 
 SITUACOES = {"01": "Nula", "02": "Ativa", "03": "Suspensa", "04": "Inapta", "08": "Baixada"}
 ATIVA = "02"
@@ -116,9 +118,50 @@ WHERE c.busca IS NOT NULL
 GROUP BY ALL ORDER BY ALL
 """
 
+_SOCIOS = rf"""
+CREATE TEMP MACRO sobrenome(nome) AS nullif(regexp_extract(
+  regexp_replace(limpo(nome), '( (JUNIOR|JR|FILH[OA]|NET[OA]|SOBRINH[OA]|SEGUNDO|TERCEIRO))+$', ''),
+  ' ([A-Z]+)$', 1), '');
+CREATE TEMP MACRO socio_busca(tipo, nome, documento) AS
+  CASE WHEN tipo = '1' THEN documento ELSE concat_ws('|', documento, {nome_para_busca("nome")}) END;
+CREATE TEMP TABLE quadro AS
+SELECT s.cnpj_basico, socio_busca(s.tipo, s.nome, s.documento) AS busca, s.tipo, s.nome, s.documento,
+  q.descricao AS qualificacao, s.data_entrada AS entrada,
+  CASE WHEN s.tipo <> '1' THEN sobrenome(s.nome) END AS sobrenome
+FROM socios s LEFT JOIN qualificacoes q ON q.codigo = s.qualificacao
+-- Cotas em tesouraria trazem a própria empresa como sócia.
+WHERE s.cnpj_basico IN (SELECT cnpj_basico FROM alvo) AND s.nome IS NOT NULL
+  AND s.documento IS DISTINCT FROM s.cnpj_basico AND (s.tipo <> '1' OR s.documento IS NOT NULL);
+CREATE TEMP TABLE participacoes AS
+SELECT DISTINCT busca, cnpj_basico
+FROM (SELECT cnpj_basico, socio_busca(tipo, nome, documento) AS busca FROM socios
+  WHERE documento IN (SELECT documento FROM quadro))
+WHERE busca IN (SELECT busca FROM quadro);
+CREATE TEMP TABLE sociedades AS
+SELECT busca, count(DISTINCT cnpj_basico) AS empresas
+FROM participacoes JOIN (SELECT cnpj_basico FROM estabelecimentos
+  WHERE situacao = '{ATIVA}' AND cnpj_basico IN (SELECT cnpj_basico FROM participacoes)) USING (cnpj_basico)
+GROUP BY ALL;
+CREATE TEMP TABLE sobrenomes AS
+SELECT sobrenome(nome) AS sobrenome, count(*) AS socios FROM socios
+WHERE tipo <> '1' AND sobrenome(nome) IN (SELECT sobrenome FROM quadro) GROUP BY ALL
+"""
+
+# Se a base repete um sócio com duas qualificações, fica uma linha.
+_QUADRO = """
+SELECT a.cnpj, q.busca, CASE q.tipo WHEN '1' THEN 'PJ' ELSE 'PF' END AS tipo, q.nome, q.documento,
+  q.qualificacao, q.entrada::VARCHAR AS entrada, greatest(1, coalesce(n.empresas, 0)) AS empresas,
+  q.sobrenome, s.socios AS sobrenome_socios
+FROM alvo a JOIN quadro q USING (cnpj_basico)
+LEFT JOIN sociedades n USING (busca) LEFT JOIN sobrenomes s USING (sobrenome)
+QUALIFY row_number() OVER (PARTITION BY a.cnpj, q.busca
+  ORDER BY q.qualificacao LIKE 'Sócio%' DESC, q.qualificacao) = 1
+ORDER BY a.cnpj, q.nome, q.busca
+"""
+
 
 def cadastros(base: Path, cnpjs: Iterable[str], memoria: str = "2GB") -> list[dict]:
-    """Um item por CNPJ pedido. Quem não está na base vem com `situacao` nula e sem contatos."""
+    """Um item por CNPJ pedido. Quem não está na base vem com `situacao` nula, sem contatos e sem sócios."""
     pedidos = sorted(set(cnpjs))
     if not pedidos:
         return []
@@ -128,7 +171,7 @@ def cadastros(base: Path, cnpjs: Iterable[str], memoria: str = "2GB") -> list[di
         con.execute(f"ATTACH '{str(base).replace(chr(39), chr(39) * 2)}' AS receita (READ_ONLY)")
         con.execute("SET search_path = 'memory,receita'")
         con.execute("CREATE TEMP TABLE pedidos AS SELECT unnest(?::VARCHAR[]) AS cnpj", [pedidos])
-        for comando in (_FUNCOES, _ALVO, _CONTATOS, _USO):
+        for comando in (_FUNCOES, _ALVO, _CONTATOS, _USO, _SOCIOS):
             con.execute(comando)
         empresas = con.execute("""
             SELECT a.cnpj, any_value(e.razao_social), any_value(a.situacao),
@@ -138,10 +181,13 @@ def cadastros(base: Path, cnpjs: Iterable[str], memoria: str = "2GB") -> list[di
             LEFT JOIN cnaes c ON c.codigo = a.cnae_principal
             GROUP BY a.cnpj""").fetchall()
         contatos = con.execute(_RESULTADO).fetchall()
+        socios = con.execute(_QUADRO)
+        colunas = [coluna[0] for coluna in socios.description]
+        socios = [dict(zip(colunas, linha, strict=True)) for linha in socios.fetchall()]
         (referencia,) = con.execute("SELECT referencia FROM carga").fetchone()
     itens = {
         cnpj: dict.fromkeys(("nome", "situacao", "abertura", "cnae", "atividade"))
-        | {"cnpj": cnpj, "referencia": referencia, "contatos": []}
+        | {"cnpj": cnpj, "referencia": referencia, "contatos": [], "socios": []}
         for cnpj in pedidos
     }
     for cnpj, nome, situacao, abertura, cnae, atividade in empresas:
@@ -154,4 +200,6 @@ def cadastros(base: Path, cnpjs: Iterable[str], memoria: str = "2GB") -> list[di
         }
     for cnpj, tipo, busca, texto, quantas in contatos:
         itens[cnpj]["contatos"].append({"tipo": tipo, "busca": busca, "texto": texto, "empresas": quantas})
+    for socio in socios:
+        itens[socio.pop("cnpj")]["socios"].append(socio)
     return list(itens.values())

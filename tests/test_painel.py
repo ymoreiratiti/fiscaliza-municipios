@@ -1,7 +1,7 @@
 import re
 
 import pytest
-from conftest import contrato, estabelecimento, sancao
+from conftest import contrato, estabelecimento, sancao, socio
 from sqlalchemy.orm import Session
 
 from fiscaliza import banco as bd
@@ -228,6 +228,31 @@ def test_dossie_de_fornecedores_ligados_traz_os_dois_e_nao_traz_notas(ligados):
     assert f"Cnpjreva_Solicitacao.asp?cnpj={B}" in pdf
     assert "onfiança" not in pdf and "elevância" not in pdf
     assert pdf.count("<h3><a") == 2, "um cadastro da Receita por empresa"
+
+
+def test_caso_mostra_os_socios_e_quem_esta_nas_duas(cliente, cruzamento):
+    outro = {"nome": "JOAO EXEMPLO", "documento": "***111222**", "qualificacao": "22"}
+    sem_cpf = {"nome": "ANN EXAMPLE", "documento": None}
+    cruzamento.carregar_receita(
+        *(estabelecimento(c) for c in (B, C)),
+        socios=[
+            socio(B),
+            socio(C, qualificacao="05"),
+            socio(C, **outro),
+            *(socio(c, **sem_cpf) for c in (B, C)),
+        ],
+    )
+    cruzamento.ligar(
+        contrato("3", numero="0003/2026", documento=B, nome="EMPRESA B"),
+        contrato("4", numero="0004/2026", documento=C, nome="EMPRESA C"),
+    )
+    (caso,) = [c for c in re.findall(r'href="(/caso/[^"]+)"', cliente.get("/").text) if "ligados" in c]
+    texto = cliente.get(caso).text
+    quadro = texto[texto.index("Sócios e dirigentes") : texto.index("Notas do caso")]
+    assert quadro.count("em comum</small>") == 1, "mesmo nome sem CPF não prova que é a mesma pessoa"
+    assert quadro.index("MARIA EXEMPLO") < quadro.index("ANN EXAMPLE") < quadro.index("JOAO EXEMPLO")
+    assert "EMPRESA B: Sócio-Administrador, desde 31/01/2020<br>EMPRESA C: Administrador" in quadro
+    assert "CPF ***456789**" in quadro and "sem documento na base" in quadro
 
 
 def test_formatos():

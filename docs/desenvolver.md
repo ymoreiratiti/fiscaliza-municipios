@@ -45,7 +45,7 @@ garante que um conector novo não quebre os outros.
 
    ```sh
    alembic upgrade head
-   alembic revision --autogenerate --rev-id 0008 -m "o que mudou"
+   alembic revision --autogenerate --rev-id 0010 -m "o que mudou"
    python docs/gerar_diagramas.py
    ```
 

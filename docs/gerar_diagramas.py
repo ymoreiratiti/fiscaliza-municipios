@@ -15,10 +15,10 @@ GRUPOS = {
     "origem": ["provedor", "prefeitura", "fonte", "coleta", "arquivo_origem", "registro_bruto"],
     "dados": [
         "pessoa", "sancao", "sancao_versao", "contrato", "contrato_versao", "servidor_mes",
-        "empresa", "contato",
+        "empresa", "contato", "socio",
     ],
     "previstas": [
-        "licitacao", "participante", "aditivo", "despesa", "socio", "identificacao", "parametro",
+        "licitacao", "participante", "aditivo", "despesa", "identificacao", "parametro",
     ],
     "indicios": ["regra", "execucao", "indicio", "evidencia", "revisao", "dossie", "dossie_indicio", "envio"],
 }  # fmt: skip
