@@ -73,6 +73,29 @@ def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):
     assert cruzamento.sql.execute("SELECT count(*) FROM dossie_indicio").fetchone() == (1,)
 
 
+def test_caso_e_dossie_mostram_onde_a_punicao_vale(cliente, cruzamento):
+    campos = {
+        "CATEGORIA DA SANÇÃO": "Suspensão",
+        "ABRAGÊNCIA DA SANÇÃO": "No órgão sancionador",
+        "FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87, III - PELA INEXECUÇÃO",
+        "DATA INÍCIO SANÇÃO": "01/02/2024",
+        "OBSERVAÇÕES": "Suspensa por 4 anos. Sócio com CPF 123.456.789-09",
+    }
+    cruzamento.coletar_sancoes(sancao("77", **campos), data="2026-12-08")
+    cruzamento.cruzar(contrato("1"), contrato("2", numero="0002/2026", inicio="2026-01-15"))
+    texto = cliente.get(cliente.caso).text
+    assert "“No órgão sancionador”: vale só para o órgão que puniu" in texto
+    assert "Lei 8.666, art. 87, III" in texto and "REsp 2.211.999" in texto
+    assert "Suspensa por 4 anos. Sócio com CPF ***.456.789-**" in texto
+    assert "até 2 anos, que acabariam em 01/02/2026" in texto
+    assert "Começaram depois dessa data: 0001/2026." in texto
+
+    revisar(cliente, *cliente.indicios)
+    enviar(cliente, cliente.caso + "/dossie")
+    pdf = cliente.get("/dossie/1.pdf").text
+    assert "vale só para o órgão que puniu" in pdf and "passa do máximo da base legal" in pdf
+
+
 def test_revisao_exige_motivo_e_vale_a_mais_recente(cliente):
     assert "Escreva o que você conferiu" in revisar(cliente, cliente.indicios[0], motivo=" ").text
     revisar(cliente, cliente.indicios[0])

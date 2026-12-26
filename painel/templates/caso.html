@@ -9,6 +9,31 @@
 <p>{% for p in caso.fornecedores %}{{ p.documento | documento }}{{ ", " if not loop.last }}{% endfor %}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
 <p class="ressalva"><strong>Antes de decidir:</strong> {{ caso.regra.ressalva }} Abra as fontes de cada indício e confira.</p>
 
+{% if caso.sancoes %}
+<h2>{{ "A punição" if caso.sancoes | length == 1 else "As punições" }}</h2>
+{% for s in caso.sancoes %}
+{% set original = s.registro.dados_json %}
+{% set limite = punicoes.limite_do_prazo(s) %}
+<section class="punicao">
+  <h3><a href="{{ s.registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ s.lista }} {{ s.codigo }}</a>: {{ s.tipo }}</h3>
+  <dl>
+    <dt>Onde vale</dt>
+    <dd>{{ punicoes.onde_vale(s) }}.{% if punicoes.suspensao_da_8666(s) and s.abrangencia != punicoes.NACIONAL %} O STJ entende que a suspensão da Lei 8.666 vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.{% endif %}</dd>
+    <dt>Quem puniu</dt><dd>{{ s.orgao or "não informado" }}</dd>
+    <dt>Período</dt><dd>{{ s.inicio | dia }} a {{ s.fim | dia if s.fim else "sem data final" }}</dd>
+    <dt>Base legal</dt><dd>{{ punicoes.base_legal(s) }}</dd>
+    {% for nome, campo in (("Processo", "NÚMERO DO PROCESSO"), ("Publicação", "PUBLICAÇÃO"), ("Observações", "OBSERVAÇÕES")) if original[campo] %}
+    <dt>{{ nome }}</dt><dd>{{ original[campo] }}</dd>
+    {% endfor %}
+  </dl>
+  {% if limite %}
+  {% set depois = caso.depois_de(s, limite[1]) %}
+  <p class="ressalva"><strong>Prazo acima do máximo da lei:</strong> a base legal citada permite até {{ limite[0] }} anos, que acabariam em {{ limite[1] | dia }}. Pode ser erro no registro, soma de punições ou um prazo contestável. Confira na publicação.{% if depois %} Começaram depois dessa data: {{ depois | map(attribute="numero") | join(", ") }}.{% endif %}</p>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
 <h2>Notas do caso</h2>
 <div class="notas">
   <section><h3>Confiança {{ caso.confianca.valor }}, {{ caso.confianca.faixa }}</h3>{{ conta(caso.confianca) }}{% if caso.itens | length > 1 %}<p class="dados">É a nota do indício mais forte.</p>{% endif %}</section>

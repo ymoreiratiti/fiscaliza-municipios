@@ -10,6 +10,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from fiscaliza import banco as bd
+from fiscaliza import punicoes
 from fiscaliza.formatos import FILTROS
 from fiscaliza.modelos import Coleta, Contrato, Dossie, Envio, Execucao, Prefeitura, Regra, Revisao
 from fiscaliza.orquestracao import BANCO, DADOS
@@ -28,7 +29,7 @@ def criar(banco: Engine, dados: Path, senhas: Path | None = None) -> Flask:
         app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
     app.secret_key = secrets.token_bytes()  # assina só os avisos na tela; não há sessão
     app.jinja_env.filters.update(FILTROS)
-    app.jinja_env.globals.update(situacoes=SITUACOES)
+    app.jinja_env.globals.update(situacoes=SITUACOES, punicoes=punicoes)
 
     @app.before_request
     def recusar_envio_de_outro_site():

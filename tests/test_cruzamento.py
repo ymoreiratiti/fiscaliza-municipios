@@ -68,7 +68,7 @@ def test_coluna_ausente_interrompe_a_coleta(cruzamento):
         (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura Municipal de São Teste (RS)"}, [95]),
         (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura de São Teste do Sul"}, [95]),
         (RESTRITA | {"ABRAGÊNCIA DA SANÇÃO": "Sem Informação"}, [65]),
-        (RESTRITA | {"FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87, III"}, [65]),
+        (RESTRITA | {"FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87, III"}, [35]),
     ],
 )
 def test_alcance_e_datas_da_punicao(cruzamento, alteracoes, confianca):
@@ -105,6 +105,35 @@ def test_mudar_a_regra_cria_outra_versao(cruzamento):
     mudada = cruzar.ArquivoDeRegra(**{**REGRA.__dict__, "sql": REGRA.sql + "\n-- mudou\n"})
     cruzar.cruzar(cruzamento.motor, mudada, "0000000")
     assert cruzamento.sql.execute("SELECT versao, ativa FROM regra").fetchall() == [(1, 0), (2, 1)]
+
+
+@pytest.mark.parametrize(
+    ("abrangencia", "tipo", "confianca"),
+    [
+        ("Na Esfera e no Poder do órgão sancionador", "Suspensão", 35),
+        ("No órgão sancionador", "Suspensão", 35),
+        ("Sem Informação", "Suspensão", 65),
+        ("No órgão sancionador", "Declaração de Inidoneidade com prazo determinado", 65),
+    ],
+)
+def test_suspensao_que_o_registro_limita_fica_na_fila_com_nota_baixa(
+    cruzamento, abrangencia, tipo, confianca
+):
+    suspensao = {"CATEGORIA DA SANÇÃO": tipo, "FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87 - ART. 87. PELA..."}
+    cruzamento.coletar_sancoes(sancao(**suspensao | {"ABRAGÊNCIA DA SANÇÃO": abrangencia}))
+    cruzamento.cruzar(contrato())
+    assert cruzamento.confiancas() == [confianca]
+
+
+def test_mudanca_que_acha_os_mesmos_indicios_mantem_a_versao(cruzamento):
+    cruzamento.coletar_sancoes(sancao())
+    cruzamento.cruzar(contrato())
+    campos = REGRA.__dict__ | {"sql": REGRA.sql + "\n-- mudou\n", "ressalva": "Outra ressalva"}
+    continuacao = cruzar.ArquivoDeRegra(**campos | {"continua": frozenset({REGRA.sha256})})
+    assert cruzar.cruzar(cruzamento.motor, continuacao, "0000000").novos == 0
+    assert cruzamento.sql.execute("SELECT versao, ativa, ressalva, sql_sha256 FROM regra").fetchall() == [
+        (1, 1, "Outra ressalva", continuacao.sha256)
+    ]
 
 
 def test_ajustar_pesos_refaz_as_notas_e_mantem_a_revisao(cruzamento):

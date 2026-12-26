@@ -79,6 +79,11 @@
 
 <h2>O que ainda precisa ser verificado</h2>
 <p>{{ caso.regra.ressalva }}</p>
+{% for s in caso.sancoes %}
+{% set limite = punicoes.limite_do_prazo(s) %}
+{% if punicoes.limitada(s) %}<p>{{ s.lista }} {{ s.codigo }}: alcance registrado {{ punicoes.onde_vale(s) }}.</p>{% endif %}
+{% if limite %}<p>{{ s.lista }} {{ s.codigo }}: o prazo registrado passa do máximo da base legal citada ({{ punicoes.base_legal(s) }}), de {{ limite[0] }} anos, que acabariam em {{ limite[1] | dia }}. Pode ser erro no registro, soma de punições ou um prazo contestável.</p>{% endif %}
+{% endfor %}
 {% if sem_inicio and caso.sancoes %}<p>Sem data de início no portal: {{ sem_inicio | map(attribute='numero') | join(', ') }}. O período foi estimado pelo ano do número do contrato.</p>{% endif %}
 
 <p>Este documento aponta indícios a verificar, não acusa nem conclui que houve irregularidade. Foi montado com um programa independente, sem vínculo com órgãos públicos, a partir de dados que podem ter erros ou atrasos na origem.</p>

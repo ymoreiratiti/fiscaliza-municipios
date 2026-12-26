@@ -8,6 +8,8 @@ colunas de COLUNAS e pode usar a função nome_busca().
 faltou um dado para decidir: a linha entra na contagem de não avaliados e não vira indício.
 
 Uma linha opcional, `-- precisa: contratos, receita`, diz os dados que a regra exige. Sem ela, vale PRECISA.
+Quando a consulta muda só textos ou fatores e acha os mesmos indícios, com as mesmas chaves, a linha
+`-- continua: <sql_sha256 anterior>` mantém a versão e as revisões já feitas.
 O SQL olha todas as prefeituras, e `cruzar` guarda só os indícios da que foi pedida.
 """
 
@@ -31,7 +33,7 @@ from fiscaliza.receita.carga import mes_carregado
 PASTA = Path(__file__).with_name("regras")
 PRECISA = "contratos, CEIS, CNEP"
 COLUNAS = ["chave", "prefeitura_ibge", "pessoa_id", "resumo", "valor_centavos", "fatores", "evidencias"]
-_NOTAS = re.compile(r"^-- (?:gravidade|peso|precisa)\b.*\n", re.MULTILINE)
+_NOTAS = re.compile(r"^-- (?:gravidade|peso|precisa|continua)\b.*\n", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class ArquivoDeRegra:
     gravidade: int
     pesos: dict[str, int] = field(hash=False)
     precisa: frozenset[str]
+    continua: frozenset[str] = frozenset()
 
     @property
     def sha256(self) -> str:
@@ -93,6 +96,7 @@ def carregar(pasta: Path = PASTA) -> list[ArquivoDeRegra]:
                 gravidade=int(gravidade[1]),
                 pesos=pesos,
                 precisa=frozenset((precisa[1] if precisa else PRECISA).split(", ")),
+                continua=frozenset(re.findall(r"^-- continua: (\w+)$", sql, re.MULTILINE)),
                 **cabecalho,
             )
         )
@@ -158,8 +162,10 @@ def relatar(banco: Engine, cruzamento: Cruzamento) -> Iterator[str]:
 def _versao_atual(sessao: Session, regra: ArquivoDeRegra) -> Regra:
     """Uma regra que mudou vira outra versão, e os indícios dela passam por nova revisão."""
     atual = sessao.scalar(select(Regra).filter_by(codigo=regra.codigo, ativa=1))
-    if atual is not None and atual.sql_sha256 == regra.sha256:
-        atual.gravidade = regra.gravidade
+    if atual is not None and atual.sql_sha256 in {regra.sha256, *regra.continua}:
+        for campo in ("titulo", "fundamento", "ressalva", "gravidade"):
+            setattr(atual, campo, getattr(regra, campo))
+        atual.sql_sha256 = regra.sha256
         return atual
     if atual is not None:
         atual.ativa = 0

@@ -107,6 +107,16 @@ class Caso:
     def sancoes(self) -> list[Sancao]:
         return list({s.id: s for item in self.itens for s in item.sancoes}.values())
 
+    def depois_de(self, sancao: Sancao, dia: str) -> list[Contrato]:
+        """Contratos apontados por esta punição que começaram depois do dia."""
+        return [
+            contrato
+            for item in self.itens
+            if sancao in item.sancoes
+            for contrato in item.contratos
+            if contrato.inicio and contrato.inicio > dia
+        ]
+
     @property
     def empresas(self) -> list[Empresa]:
         return list({e.pessoa_id: e for item in self.itens for e in item.empresas}.values())

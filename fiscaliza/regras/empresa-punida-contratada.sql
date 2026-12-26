@@ -1,18 +1,22 @@
 -- titulo: Contrato iniciado enquanto o fornecedor estava punido
 -- fundamento: Lei 14.133/2021, art. 14, III, e art. 156, §§ 4º e 5º; Lei 8.666/1993, art. 87, III e IV
 -- ressalva: A data usada é o início da vigência do contrato, não a da licitação. A sanção pode ter sido suspensa ou revista, e o alcance dela depende da lei aplicada: a suspensão da Lei 8.666 dada por outro órgão vale em todo o país para o STJ (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.
+-- continua: 4b916a7bc1fb8a5613d5432c4120668c2ba94d4048d458cef742113cfe09b076
 -- gravidade: 35
 -- peso cnpj_igual: 60
 -- peso mesma_empresa: 55
 -- peso cpf_parcial: 30
 -- peso alcance_certo: 35
 -- peso alcance_discutido: 5
+-- peso alcance_limitado: -25
 -- peso sem_inicio: -60
 
 -- Alcance de cada sanção que impede contratar. Multa e outras punições do CNEP não impedem.
 --   nacional: inidoneidade, ou sanção registrada como válida em todas as esferas
 --   discutido: suspensão da Lei 8.666 dada por outro órgão (para o STJ vale em todo o país, REsp 2.211.999;
 --              o TCU já a limitou ao órgão que puniu), ou sanção sem alcance informado
+--              Quando o próprio registro limita a suspensão a quem puniu, o indício continua, por causa do STJ,
+--              mas a nota cai (alcance_limitado).
 --   restrito: vale só para o ente ou órgão que puniu; só conta se for a própria prefeitura
 WITH impeditiva AS (
   SELECT s.*,
@@ -42,7 +46,7 @@ alvo AS MATERIALIZED (
 cruzado AS (
   SELECT c.*, s.id AS sancao_id, s.lista, s.codigo AS sancao_codigo, s.tipo AS sancao_tipo, s.alcance,
     s.inicio AS sancao_inicio, s.fim AS sancao_fim, s.orgao, s.registro_id AS sancao_registro_id,
-    s.sumiu_em AS sancao_sumiu_em, f.tipo AS pessoa_tipo, f.nome AS fornecedor,
+    s.sumiu_em AS sancao_sumiu_em, coalesce(s.abrangencia, 'Sem Informação') AS abrangencia, f.tipo AS pessoa_tipo, f.nome AS fornecedor,
     a.pessoa_id = f.id AS mesmo_cadastro,
     coalesce(s.orgao_esfera = 'MUNICIPAL' AND s.orgao_uf = m.uf
       AND nome_busca(s.orgao) || ' ' LIKE '% DE ' || nome_busca(m.nome) || ' %', 0) AS da_prefeitura,
@@ -57,6 +61,8 @@ cruzado AS (
 -- Sem data de início, o contrato só conta se a sanção cobria o ano inteiro do número dele.
 avaliado AS (
   SELECT *,
+    -- A inidoneidade vale em todo o país por lei, então um registro que a limita só deixa dúvida.
+    abrangencia <> 'Sem Informação' AND sancao_tipo NOT LIKE 'Declaração de Inidoneidade%' AS limitada,
     sancao_inicio <= de AND coalesce(sancao_fim >= ate, 1)
       AND coalesce(substr(sancao_sumiu_em, 1, 10) >= ate, 1) AS durante,
     sancao_inicio <= ate AND coalesce(sancao_fim >= de, 1)
@@ -84,9 +90,11 @@ SELECT
           WHEN mesmo_cadastro THEN 'o CNPJ do contrato é o mesmo da punição'
           ELSE 'a punição é de outra unidade da mesma empresa (matriz ou filial)' END AS motivo
       UNION ALL
-      SELECT CASE WHEN alcance = 'nacional' OR da_prefeitura THEN 'alcance_certo' ELSE 'alcance_discutido' END,
+      SELECT CASE WHEN alcance = 'nacional' OR da_prefeitura THEN 'alcance_certo'
+          WHEN limitada THEN 'alcance_limitado' ELSE 'alcance_discutido' END,
         CASE WHEN da_prefeitura THEN 'a punição foi dada pela própria prefeitura'
           WHEN alcance = 'nacional' THEN 'a punição vale em todo o país'
+          WHEN limitada THEN 'o próprio registro limita a punição: “' || abrangencia || '”'
           ELSE 'discute-se se a punição vale fora do órgão que a aplicou' END
       UNION ALL
       SELECT 'sem_inicio', 'o contrato não informa a data de início' WHERE inicio IS NULL

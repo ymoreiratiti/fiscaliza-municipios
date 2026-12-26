@@ -47,9 +47,13 @@ multiplicação das duas, com os casos descartados no fim.
 | Pessoa física com o mesmo nome e a mesma parte visível do CPF | 30 |
 | Punição que vale em todo o país ou dada pela própria prefeitura | 35 |
 | Suspensão da Lei 8.666 dada por outro órgão, ou punição sem alcance informado | 5 |
+| Suspensão da Lei 8.666 que o próprio registro limita ao órgão ou ao ente que puniu | −25 |
 | Contrato sem data de início, num ano inteiro coberto pela punição | −60 |
 
 - O STJ entende que a suspensão da Lei 8.666 vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.
+  Por isso a suspensão limitada pelo próprio registro continua na fila, mas com nota baixa.
+- O painel mostra onde cada punição vale, a base legal, as observações da CGU e um aviso se o prazo passa do máximo da lei:
+  2 anos na suspensão das Leis 8.666 e 13.303, 3 no impedimento da 14.133, 5 no da 10.520 e 6 na inidoneidade da 14.133.
 - Punições restritas a outro órgão ou município não entram, porque não impedem o contrato.
 - Uma punição que terminou antes da primeira carga não é vista, porque a CGU publica só as que estão em vigor.
 
@@ -96,5 +100,6 @@ o que os dados coletados ainda não mostram.
 
 `precisa` aceita `contratos`, `servidores`, `CEIS`, `CNEP` e `receita`. A regra é pulada enquanto faltar algum.
 
-Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Mudar só `precisa`, a gravidade
+Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Se a mudança é só de texto ou
+de fator, e a regra acha os mesmos indícios, inclua `-- continua: <sql_sha256 da versão anterior>` para manter as revisões. Mudar só `precisa`, a gravidade
 ou os pesos refaz as notas e mantém as revisões.
