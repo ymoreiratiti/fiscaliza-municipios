@@ -59,6 +59,35 @@ def test_caso_mostra_soma_e_links_das_fontes(cliente):
     assert 'href="https://portaldatransparencia.gov.br/sancoes/consulta/77"' in texto
 
 
+def licitar(cruzamento, contrato, modalidade, competitiva, amparo=None):
+    """Liga o contrato a uma licitação deste tipo."""
+    (registro,) = cruzamento.sql.execute(
+        """INSERT INTO registro_bruto (arquivo_id, linha, dados_json, url_fonte)
+        SELECT min(arquivo_id), (SELECT max(linha) + 1 FROM registro_bruto), '{}',
+            'https://exemplo.invalid/licitacao/7'
+        FROM registro_bruto RETURNING id"""
+    ).fetchone()
+    (id_,) = cruzamento.sql.execute(
+        """INSERT INTO licitacao (prefeitura_ibge, fonte_id, chave_fonte, numero, modalidade, competitiva,
+            amparo, ultima_coleta_id, registro_id)
+        SELECT prefeitura_ibge, fonte_id, ?, '7/2026', ?, ?, ?, ultima_coleta_id, ?
+        FROM contrato WHERE numero = ? RETURNING id""",
+        [str(registro), modalidade, competitiva, amparo, registro, contrato],
+    ).fetchone()
+    cruzamento.sql.execute("UPDATE contrato SET licitacao_id = ? WHERE numero = ?", [id_, contrato])
+    cruzamento.sql.commit()
+
+
+def test_caso_e_dossie_mostram_o_tipo_de_contratacao(cliente, cruzamento):
+    licitar(cruzamento, "0001/2026", "Credenciamento", 0, "Lei 14.133/2021, art. 79, I")
+    revisar(cliente, *cliente.indicios)
+    enviar(cliente, cliente.caso + "/dossie")
+    for texto in (cliente.get(cliente.caso).text, cliente.get("/dossie/1.pdf").text):
+        assert texto.count('href="https://exemplo.invalid/licitacao/7"') == 1
+        assert texto.count("Credenciamento 7/2026") == 1 and "Lei 14.133/2021, art. 79, I" in texto
+        assert texto.count("<td>não informado</td>") >= 1, "o outro contrato não tem licitação ligada"
+
+
 def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):
     rota = cliente.caso + "/dossie"
     assert "Aprove ao menos um" in enviar(cliente, rota).text
@@ -198,6 +227,26 @@ def test_casos_altos_nas_duas_notas_ficam_no_topo(ligados, cruzamento):
         ("Padaria São José LTDA e EMPRESA B", 40, 65),
         ("EMPRESA B e EMPRESA C", 30, 50),
     ]
+
+
+def test_ligados_sem_disputa_perdem_relevancia(ligados, cruzamento):
+    """Um contrato com disputa, ou sem tipo conhecido, mantém a relevância."""
+
+    def relevancias():
+        return {nome: relevancia for nome, _, relevancia in notas(cruzamento.motor)}
+
+    par = "EMPRESA B e EMPRESA C"
+    licitar(cruzamento, "0003/2026", "Credenciamento", 0)
+    assert relevancias()[par] == 50, "não se sabe de onde veio o contrato de C"
+    licitar(cruzamento, "0004/2026", "Inexigibilidade", 0)
+    assert relevancias()[par] == 20
+    licitar(cruzamento, "0004/2026", "Pregão eletrônico", 1)
+    assert relevancias()[par] == 50
+
+    # Quem está proibido de contratar também não pode ser credenciado.
+    for numero in ("0001/2026", "0002/2026"):
+        licitar(cruzamento, numero, "Credenciamento", 0)
+    assert relevancias()["Padaria São José LTDA"] == 60
 
 
 def test_descartar_tira_o_peso_nos_outros_casos_e_manda_para_o_fim(ligados, cruzamento):

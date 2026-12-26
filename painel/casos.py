@@ -105,7 +105,22 @@ class Caso:
     @property
     def relevancia(self) -> Nota:
         o_que = "valor do que venceram" if self.licitacoes else "valor dos contratos"
-        return relevancia(_somar(self._validos), self.regra.gravidade, self.outras_regras, o_que)
+        nota = (_somar(self._validos), self.regra.gravidade, self.outras_regras, o_que)
+        return relevancia(*nota, sem_disputa=self._sem_disputa)
+
+    @property
+    def _sem_disputa(self) -> bool:
+        """Se nenhum contrato dos fornecedores ligados veio de disputa entre concorrentes.
+
+        Um contrato sem tipo conhecido pode ter vindo de uma. As outras regras não dependem disso: a empresa
+        punida não pode nem ser credenciada, e a das licitações já olha só as que têm disputa.
+        """
+        contratos = {c.id: c for item in self._validos for c in item.contratos}.values()
+        return (
+            self.regra.codigo == "fornecedores-ligados"
+            and bool(contratos)
+            and all(c.licitacao and c.licitacao.competitiva == 0 for c in contratos)
+        )
 
     @property
     def ordem(self) -> tuple:

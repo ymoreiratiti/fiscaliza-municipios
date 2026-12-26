@@ -24,3 +24,10 @@ def test_a_conta_sempre_fecha_entre_0_e_100(pontos, valor, faixa):
 )  # fmt: skip
 def test_relevancia_soma_valor_gravidade_e_outras_regras(reais, gravidade, outras, valor):
     assert relevancia(reais and reais * 100, gravidade, outras).valor == valor
+
+
+@pytest.mark.parametrize(("reais", "valor"), [(500_000, 20), (1_000, 0)])
+def test_sem_disputa_baixa_a_relevancia_e_a_conta_fecha(reais, valor):
+    nota = relevancia(reais * 100, 15, 0, sem_disputa=True)
+    assert nota.valor == valor
+    assert -30 in [pontos for pontos, _ in nota.parcelas]

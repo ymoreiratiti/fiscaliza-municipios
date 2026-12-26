@@ -38,6 +38,18 @@ multiplicação das duas, com os casos descartados no fim.
 | Gravidade da regra | 35 para empresa punida, 30 para ligadas na mesma licitação, 15 para fornecedores ligados |
 | Valor somado dos contratos, ou do que as empresas venceram na licitação | 10 com qualquer valor, 20 a partir de R$ 65 mil, 35 a partir de R$ 500 mil, 50 a partir de R$ 5 milhões |
 | Outras regras que apontam um fornecedor do caso | 15 por regra, até 30 |
+| Fornecedores ligados em que nenhum contrato veio de disputa | −30 |
+
+## Tipo de contratação
+
+O painel e o dossiê mostram de onde veio cada contrato, com o link da licitação no tribunal de contas. "Não informado" quer
+dizer que o contrato não foi ligado a nenhuma.
+
+- **Com disputa:** pregão, concorrência, tomada de preços, convite, leilão e dispensa eletrônica.
+- **Sem disputa:** credenciamento, chamamento público, inexigibilidade, dispensa comum e adesão a ata.
+
+Em fornecedores ligados, a relevância só cai quando todos os contratos do caso são sem disputa. Basta um com disputa ou não
+informado para ela não mudar. A confiança não muda, porque a ligação entre as empresas continua certa.
 
 ## Empresa punida contratada
 

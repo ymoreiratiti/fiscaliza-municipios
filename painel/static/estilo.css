@@ -22,6 +22,8 @@ h2 { font-size: 1.2rem; margin: 2.5rem 0 .75rem; }
 h3 { font-size: 1rem; margin: 0; }
 a { color: var(--destaque); overflow-wrap: anywhere; }
 .rolagem { overflow-x: auto; }
+.inteiro { white-space: nowrap; }
+.inteiro a { overflow-wrap: normal; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: .6rem 1rem .6rem 0; border-bottom: 1px solid var(--linha); }
 th { font-size: .875rem; color: var(--suave); font-weight: 600; }

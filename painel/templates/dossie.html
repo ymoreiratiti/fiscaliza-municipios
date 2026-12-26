@@ -27,6 +27,7 @@
 </style>
 </head>
 <body>
+{% macro tipo_de_contratacao(c) %}{% if c.licitacao and c.licitacao.modalidade %}<a href="{{ c.licitacao.registro.url_fonte }}">{{ c.licitacao.modalidade }} {{ c.licitacao.numero }}</a>{% if c.licitacao.amparo %}<br><small>{{ c.licitacao.amparo }}</small>{% endif %}{% else %}não informado{% endif %}{% endmacro %}
 {% set sem_inicio = caso.contratos | rejectattr('inicio') | list %}
 <h1>Comunicação de indício de irregularidade</h1>
 <p>Ao {{ tribunal }}<br>Município: {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}{% if caso.prefeitura.cnpj %}, CNPJ {{ caso.prefeitura.cnpj | documento }}{% endif %}<br>Data: {{ criado_em | momento }}</p>
@@ -61,10 +62,10 @@
 {% if caso.contratos %}
 <h2>Contratos</h2>
 <table>
-  <thead><tr><th>Contrato</th>{% if caso.fornecedores | length > 1 %}<th>Fornecedor</th>{% endif %}<th>Objeto</th><th>Início</th><th>Fim</th><th class="numero">Valor</th></tr></thead>
+  <thead><tr><th>Contrato</th>{% if caso.fornecedores | length > 1 %}<th>Fornecedor</th>{% endif %}<th>Objeto</th><th>Tipo de contratação</th><th>Início</th><th>Fim</th><th class="numero">Valor</th></tr></thead>
   <tbody>
   {% for c in caso.contratos %}
-  <tr><td class="data"><a href="{{ c.registro.url_fonte }}">{{ c.numero }}</a></td>{% if caso.fornecedores | length > 1 %}<td>{{ c.fornecedor.nome }}</td>{% endif %}<td>{{ c.objeto or "não informado" }}</td><td class="data">{{ c.inicio | dia }}</td><td class="data">{{ c.fim | dia }}</td><td class="numero">{{ c.valor_centavos | reais }}</td></tr>
+  <tr><td class="data"><a href="{{ c.registro.url_fonte }}">{{ c.numero }}</a></td>{% if caso.fornecedores | length > 1 %}<td>{{ c.fornecedor.nome }}</td>{% endif %}<td>{{ c.objeto or "não informado" }}</td><td>{{ tipo_de_contratacao(c) }}</td><td class="data">{{ c.inicio | dia }}</td><td class="data">{{ c.fim | dia }}</td><td class="numero">{{ c.valor_centavos | reais }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

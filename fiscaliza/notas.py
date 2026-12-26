@@ -15,6 +15,7 @@ FAIXAS_DE_VALOR = ((5_000_000_00, 50), (500_000_00, 35), (65_000_00, 20), (1, 10
 POR_OUTRA_REGRA = 15
 MAXIMO_POR_OUTRAS_REGRAS = 30
 GRAVIDADE_MAXIMA = 40
+SEM_DISPUTA = -30
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,11 @@ class Nota:
 
 
 def relevancia(
-    valor_centavos: int | None, gravidade: int, outras_regras: int, o_que: str = "valor dos contratos"
+    valor_centavos: int | None,
+    gravidade: int,
+    outras_regras: int,
+    o_que: str = "valor dos contratos",
+    sem_disputa: bool = False,
 ) -> Nota:
     """`outras_regras` é o número de regras diferentes que também apontam algum fornecedor do caso."""
     parcelas = [(gravidade, "gravidade do que a regra aponta")]
@@ -55,4 +60,7 @@ def relevancia(
             "outra regra também aponta" if outras_regras == 1 else f"outras {outras_regras} regras apontam"
         )
         parcelas.append((extra, f"{quais} um fornecedor deste caso"))
+    if sem_disputa:
+        motivo = "nenhum contrato veio de disputa, então as empresas não concorreram entre si neles"
+        parcelas.append((SEM_DISPUTA, motivo))
     return Nota.somar(parcelas)
