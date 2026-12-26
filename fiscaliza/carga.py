@@ -65,7 +65,7 @@ def coletar(
         conjunto=conjunto,
         periodo=periodo,
         pasta=pasta,
-        nome=f"{prefeitura.codigo}/{conjunto}-{periodo}",
+        nome=f"{prefeitura.ibge}/{conjunto}-{periodo}",
         extensao=coletor.EXTENSAO[conjunto],
         url=urljoin(prefeitura.url_base, prefeitura.paginas[conjunto]),
         baixar=lambda caminho: coletor.baixar(prefeitura, conjunto, periodo, caminho, conhecidos),

@@ -109,6 +109,15 @@ def test_contrato_padronizado_com_cnpj_e_link_da_fonte(ambiente):
     assert "PublicTempStorage" not in c["dados_json"]
 
 
+def test_original_fica_na_pasta_do_codigo_do_ibge(ambiente, tmp_path):
+    banco, portal, coletar = ambiente
+    portal["contratos"] = [contrato()]
+    coletar("contratos")
+    caminho = banco.execute("SELECT caminho FROM arquivo_origem").fetchone()[0]
+    assert caminho == f"{PREFEITURA.ibge}/contratos-2026-coleta1.zip"
+    assert (tmp_path / caminho).exists()
+
+
 def test_nova_coleta_traz_so_o_que_mudou_e_guarda_a_versao_anterior(ambiente):
     banco, portal, coletar = ambiente
     portal["contratos"] = [contrato("6"), contrato("7", "0002/2026"), contrato("8", "0003/2026")]

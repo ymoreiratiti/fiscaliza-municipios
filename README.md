@@ -40,7 +40,9 @@ python -m fiscaliza coletar canoas --ano 2026
 pytest
 ```
 
-Tudo fica em `dados/`: o banco `fiscaliza.db` e os arquivos originais. A pasta não vai para o Git, porque
+Tudo fica em `dados/`: o banco `fiscaliza.db` e os arquivos originais, em
+`originais/<código do IBGE>/` para cada prefeitura (Canoas é `4304606`) e `originais/nacional/` para as listas
+da CGU. A pasta não vai para o Git, porque
 contém dados pessoais. Os arquivos originais podem trazer CPF inteiro. No banco, o CPF entra mascarado.
 
 ## Rodar toda semana
