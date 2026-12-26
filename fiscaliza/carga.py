@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from fiscaliza import banco as bd
 from fiscaliza.cadastro import Prefeitura
-from fiscaliza.coletores import COLETORES
+from fiscaliza.coletores import COLETORES, cgu
 from fiscaliza.coletores.registro import Registro
 from fiscaliza.modelos import (
     ArquivoOrigem,
@@ -22,6 +22,7 @@ from fiscaliza.modelos import (
     ContratoVersao,
     Pessoa,
     RegistroBruto,
+    Sancao,
     ServidorMes,
 )
 from fiscaliza.normalizar import nome_busca
@@ -51,26 +52,73 @@ def coletar(
     coletor = COLETORES[prefeitura.provedor]
     with Session(banco) as sessao, sessao.begin():
         fonte_id = bd.registrar_fonte(sessao, prefeitura).id
-        coleta = Coleta(fonte_id=fonte_id, conjunto=conjunto, periodo=periodo, inicio=_agora())
-        sessao.add(coleta)
-        sessao.flush()
-        coleta_id = coleta.id
         conhecidos = {}
         if conjunto == "contratos" and not completo:
             conhecidos = {
                 chave: contrato.registro.dados_json
                 for chave, contrato in _contratos_gravados(sessao, fonte_id).items()
             }
-    caminho = (
-        pasta / prefeitura.codigo / f"{conjunto}-{periodo}-coleta{coleta_id}{coletor.EXTENSAO[conjunto]}"
+    gravar = {"contratos": _gravar_contratos, "servidores": _gravar_servidores}[conjunto]
+    return _executar(
+        banco,
+        fonte_id=fonte_id,
+        conjunto=conjunto,
+        periodo=periodo,
+        pasta=pasta,
+        nome=f"{prefeitura.codigo}/{conjunto}-{periodo}",
+        extensao=coletor.EXTENSAO[conjunto],
+        url=urljoin(prefeitura.url_base, prefeitura.paginas[conjunto]),
+        baixar=lambda caminho: coletor.baixar(prefeitura, conjunto, periodo, caminho, conhecidos),
+        ler=lambda caminho: coletor.ler(prefeitura, conjunto, periodo, caminho, conhecidos),
+        gravar=lambda sessao, coleta_id, arquivo_id, registros: gravar(
+            sessao, prefeitura, fonte_id, coleta_id, arquivo_id, periodo, registros
+        ),
     )
+
+
+def coletar_sancoes(banco: Engine, lista: str, pasta: Path) -> tuple[str, Resultado | None]:
+    """Traz a lista nacional de sanções. Devolve a data dela e None se essa data já estava no banco."""
+    periodo = cgu.data_disponivel(lista)
+    with Session(banco) as sessao, sessao.begin():
+        fonte_id = bd.registrar_fonte_nacional(sessao, "cgu-sancoes", cgu.URL_BASE).id
+        if sessao.scalar(
+            select(Coleta.id).filter_by(fonte_id=fonte_id, conjunto=lista, periodo=periodo, situacao="ok")
+        ):
+            return periodo, None
+    return periodo, _executar(
+        banco,
+        fonte_id=fonte_id,
+        conjunto=lista,
+        periodo=periodo,
+        pasta=pasta,
+        nome=f"nacional/{lista.lower()}-{periodo}",
+        extensao=".zip",
+        url=cgu.pagina(lista),
+        baixar=lambda caminho: cgu.baixar(lista, periodo, caminho),
+        ler=lambda caminho: cgu.ler(lista, caminho),
+        gravar=lambda sessao, coleta_id, arquivo_id, registros: _gravar_sancoes(
+            sessao, lista, coleta_id, arquivo_id, registros
+        ),
+    )
+
+
+def _executar(
+    banco: Engine, *, fonte_id, conjunto, periodo, pasta: Path, nome, extensao, url, baixar, ler, gravar
+) -> Resultado:
+    """Baixa, guarda o original e grava os dados, deixando registrado se a coleta deu certo."""
+    with Session(banco) as sessao, sessao.begin():
+        coleta = Coleta(fonte_id=fonte_id, conjunto=conjunto, periodo=periodo, inicio=_agora())
+        sessao.add(coleta)
+        sessao.flush()
+        coleta_id = coleta.id
+    caminho = pasta / f"{nome}-coleta{coleta_id}{extensao}"
     caminho.parent.mkdir(parents=True, exist_ok=True)
     try:
-        coletor.baixar(prefeitura, conjunto, periodo, caminho, conhecidos)
+        baixar(caminho)
         with Session(banco) as sessao, sessao.begin():
             arquivo = ArquivoOrigem(
                 coleta_id=coleta_id,
-                url=urljoin(prefeitura.url_base, prefeitura.paginas[conjunto]),
+                url=url,
                 caminho=caminho.relative_to(pasta).as_posix(),
                 sha256=hashlib.sha256(caminho.read_bytes()).hexdigest(),
                 baixado_em=_agora(),
@@ -80,11 +128,10 @@ def coletar(
             arquivo_id = arquivo.id
         # Tudo ou nada: um arquivo com problema não deixa o banco pela metade.
         with Session(banco) as sessao, sessao.begin():
-            registros = list(coletor.ler(prefeitura, conjunto, periodo, caminho, conhecidos))
+            registros = list(ler(caminho))
             if not registros:
-                raise ValueError("O portal não devolveu nenhum registro")
-            gravar = {"contratos": _gravar_contratos, "servidores": _gravar_servidores}[conjunto]
-            resultado = gravar(sessao, prefeitura, fonte_id, coleta_id, arquivo_id, periodo, registros)
+                raise ValueError("A fonte não devolveu nenhum registro")
+            resultado = gravar(sessao, coleta_id, arquivo_id, registros)
             _encerrar(sessao, coleta_id, "ok")
     except BaseException as erro:
         with Session(banco) as sessao, sessao.begin():
@@ -182,6 +229,51 @@ def _gravar_servidores(
     return resultado
 
 
+def _gravar_sancoes(sessao: Session, lista, coleta_id, arquivo_id, registros) -> Resultado:
+    gravadas = {
+        sancao.codigo: sancao
+        for sancao in sessao.scalars(
+            select(Sancao).where(Sancao.lista == lista).options(joinedload(Sancao.registro))
+        )
+    }
+    # São dezenas de milhares de linhas: procura as pessoas em memória, não uma a uma no banco.
+    pessoas = {_chave_da_pessoa(p.tipo, p.documento, p.nome_busca): p for p in sessao.scalars(select(Pessoa))}
+    resultado = Resultado(total=len(registros))
+    for registro in registros:
+        campos = dict(registro.dados)
+        sancao = gravadas.get(campos["codigo"])
+        if sancao is not None and sancao.registro.dados_json == registro.original:
+            sancao.ultima_coleta_id, sancao.sumiu_em = coleta_id, None
+            continue
+        if sancao is None:
+            resultado.novos += 1
+            sancao = Sancao()
+        else:
+            resultado.alterados += 1
+        dados_pessoa = campos.pop("pessoa")
+        busca = nome_busca(dados_pessoa["nome"])
+        chave = _chave_da_pessoa(dados_pessoa["tipo"], dados_pessoa["documento"], busca)
+        if chave not in pessoas:
+            pessoas[chave] = Pessoa(**dados_pessoa, nome_busca=busca)
+        campos |= {
+            "pessoa": pessoas[chave],
+            "registro": RegistroBruto(**_original(arquivo_id, registro)),
+            "ultima_coleta_id": coleta_id,
+            "sumiu_em": None,
+        }
+        for campo, valor in campos.items():
+            setattr(sancao, campo, valor)
+        sessao.add(sancao)
+    sessao.flush()
+    resultado.sumidos = sessao.execute(
+        update(Sancao)
+        .where(Sancao.lista == lista, Sancao.ultima_coleta_id != coleta_id, Sancao.sumiu_em.is_(None))
+        .values(sumiu_em=_agora())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    return resultado
+
+
 def _json(valor: object) -> str:
     return json.dumps(valor, ensure_ascii=False)
 
@@ -196,17 +288,19 @@ def _original(arquivo_id: int, registro: Registro) -> dict:
     }
 
 
+def _chave_da_pessoa(tipo: str, documento: str | None, busca: str) -> tuple:
+    # Empresa se identifica pelo CNPJ. CPF mascarado e falta de documento dependem também do nome.
+    return (tipo, documento) if tipo == "PJ" else (tipo, documento, busca)
+
+
 def _pessoa(sessao: Session, tipo: str, documento: str | None, nome: str | None) -> Pessoa | None:
     if not nome:
         return None
     busca = nome_busca(nome)
-    # Empresa se identifica pelo CNPJ. CPF mascarado e falta de documento dependem também do nome.
-    filtro = {
-        "PJ": {"documento": documento},
-        "PF": {"documento": documento, "nome_busca": busca},
-        "?": {"nome_busca": busca},
-    }[tipo]
-    pessoa = sessao.scalar(select(Pessoa).filter_by(tipo=tipo, **filtro))
+    consulta = select(Pessoa).filter_by(tipo=tipo, documento=documento)
+    if tipo != "PJ":
+        consulta = consulta.filter_by(nome_busca=busca)
+    pessoa = sessao.scalar(consulta)
     if pessoa is None:
         pessoa = Pessoa(tipo=tipo, documento=documento, nome=nome, nome_busca=busca)
         sessao.add(pessoa)

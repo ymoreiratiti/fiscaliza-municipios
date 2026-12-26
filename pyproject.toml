@@ -16,6 +16,7 @@ build-backend = "setuptools.build_meta"
 include = ["fiscaliza*"]
 
 [tool.setuptools.package-data]
+fiscaliza = ["regras/*.sql"]
 "fiscaliza.migracoes" = ["*.mako"]
 
 [tool.alembic]

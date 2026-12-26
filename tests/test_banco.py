@@ -17,8 +17,8 @@ def test_modelos_e_migrations_descrevem_o_mesmo_banco(tmp_path):
 
 
 def test_migrations_podem_ser_desfeitas_e_refeitas(tmp_path):
-    motor = bd.abrir(tmp_path / "t.db")
-    with motor.begin() as conexao:
+    bd.abrir(tmp_path / "t.db")
+    with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
         command.downgrade(bd.configuracao(conexao), "base")
         assert inspect(conexao).get_table_names() == ["alembic_version"]
         command.upgrade(bd.configuracao(conexao), "head")

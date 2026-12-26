@@ -40,6 +40,35 @@ def mascarar_cpf(cpf: str) -> str:
     return f"***.{cpf[3:6]}.{cpf[6:9]}-**"
 
 
+def mascarar_cpfs_no_texto(texto: str) -> str:
+    """Mascara CPFs soltos em um texto, como no nome de um MEI. Só considera números com dígitos válidos."""
+
+    def trocar(achado: re.Match) -> str:
+        cpf = re.sub(r"\D", "", achado[0])
+        return mascarar_cpf(cpf) if _cpf_valido(cpf) else achado[0]
+
+    return re.sub(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)", trocar, texto)
+
+
+def mascarar_cpfs(valor):
+    """O mesmo que mascarar_cpfs_no_texto, para um registro com listas e dicionários."""
+    if isinstance(valor, str):
+        return mascarar_cpfs_no_texto(valor)
+    if isinstance(valor, list):
+        return [mascarar_cpfs(item) for item in valor]
+    if isinstance(valor, dict):
+        return {chave: mascarar_cpfs(item) for chave, item in valor.items()}
+    return valor
+
+
+def _cpf_valido(cpf: str) -> bool:
+    for tamanho in (9, 10):
+        soma = sum(int(digito) * (tamanho + 1 - i) for i, digito in enumerate(cpf[:tamanho]))
+        if soma * 10 % 11 % 10 != int(cpf[tamanho]):
+            return False
+    return True
+
+
 def data(valor: object, formato: str) -> str | None:
     """Data em AAAA-MM-DD. O portal usa "  /  /    " para data vazia."""
     if not re.search(r"\d", str(valor)):

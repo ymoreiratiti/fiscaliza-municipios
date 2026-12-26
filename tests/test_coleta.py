@@ -166,6 +166,16 @@ def test_cpf_nunca_entra_inteiro_no_banco(ambiente):
     assert (r.novos, r.alterados, portal["abertos"]) == (0, 0, [])
 
 
+def test_cpf_no_nome_de_mei_e_mascarado(ambiente):
+    banco, portal, coletar = ambiente
+    portal["contratos"] = [contrato(credor="FULANO DE TAL 12345678909")]
+    coletar("contratos")
+    assert banco.execute("SELECT nome FROM pessoa").fetchone()[0] == "FULANO DE TAL ***.456.789-**"
+    assert "12345678909" not in "\n".join(banco.iterdump())
+    r = coletar("contratos")
+    assert (r.novos, r.alterados, portal["abertos"]) == (0, 0, [])
+
+
 def test_campos_sem_preenchimento_ficam_nulos(ambiente):
     banco, portal, coletar = ambiente
     vazia = "  /  /    "
@@ -223,7 +233,7 @@ def test_indicio_so_e_publicavel_aprovado_e_com_fonte(ambiente):
     coletar("contratos")
     banco.executescript("""
         INSERT INTO regra VALUES (1, 'teste', 1, 't', 'f', 'r', 'x', 1);
-        INSERT INTO execucao VALUES (1, 1, 'a', 'b', 1);
+        INSERT INTO execucao (id, regra_id, inicio, fim) VALUES (1, 1, 'a', 'b');
         INSERT INTO indicio VALUES (1, 1, 'k', '0000000', NULL, 'resumo', NULL, 'alta', 1, 1);
         INSERT INTO revisao VALUES (1, 1, 'd', 'aprovado', 'm');
     """)

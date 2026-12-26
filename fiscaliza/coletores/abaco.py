@@ -94,7 +94,7 @@ def _novos_ou_alterados(lista: list[dict], planilha: bytes, conhecidos: dict[str
         item
         for item, valores in zip(lista, _parear(lista, planilha), strict=True)
         if (antes := conhecidos.get(item["id"])) is None
-        or (antes["lista"], antes["objeto"]) != (item, valores[4])
+        or (antes["lista"], antes["objeto"]) != (n.mascarar_cpfs(item), n.mascarar_cpfs(valores[4]))
     ]
 
 
@@ -228,10 +228,13 @@ def _ler_contratos(prefeitura: Prefeitura, caminho: Path, conhecidos: dict[str, 
             tipo, documento = n.documento(detalhe["documento"])
             if tipo == "PF":
                 detalhe["documento"] = documento
+            # O nome de um MEI costuma terminar com o CPF do dono.
+            original = n.mascarar_cpfs({"lista": item, "objeto": valores[4], "detalhe": detalhe})
+            item, objeto, detalhe = original["lista"], original["objeto"], original["detalhe"]
             numero, ano = _numero(item["numero"])
             yield Registro(
                 linha=linha,
-                original={"lista": item, "objeto": valores[4], "detalhe": detalhe},
+                original=original,
                 dados={
                     "chave_fonte": item["id"],
                     "numero": f"{numero:04d}/{ano}",
@@ -242,7 +245,7 @@ def _ler_contratos(prefeitura: Prefeitura, caminho: Path, conhecidos: dict[str, 
                         "documento": documento,
                         "nome": n.texto(detalhe["credor"]) or n.texto(item["credor"]),
                     },
-                    "objeto": n.texto(valores[4]),
+                    "objeto": n.texto(objeto),
                     "valor_centavos": n.centavos(item["valor"]),
                     # "Selecione" é o texto do campo sem preenchimento no portal.
                     "situacao": None if item["situacao"] == "Selecione" else n.texto(item["situacao"]),
@@ -299,6 +302,7 @@ def _ler_servidores(prefeitura: Prefeitura, periodo: str, caminho: Path) -> Iter
     ano, mes = periodo.split("-")
     for indice in range(1, folha.nrows):
         valores = folha.row_values(indice)
+        valores = n.mascarar_cpfs(valores)
         nome, cargo, tipo, lotacao, basico, bruto, _, _, liquido, _ = valores
         # As linhas finais trazem totais e avisos, sem tipo de vínculo.
         if not n.texto(nome) or not n.texto(tipo):

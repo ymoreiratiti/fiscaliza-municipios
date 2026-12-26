@@ -195,15 +195,26 @@ class Socio(Base):
 
 class Sancao(Base):
     __tablename__ = "sancao"
+    __table_args__ = (UniqueConstraint("lista", "codigo"), Index("sancao_pessoa", "pessoa_id"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pessoa_id: Mapped[int] = _ref("pessoa.id")
-    lista: Mapped[str]
+    lista: Mapped[str]  # CEIS ou CNEP
+    codigo: Mapped[str]
     tipo: Mapped[str | None]
     abrangencia: Mapped[str | None]
+    fundamento: Mapped[str | None]
+    orgao: Mapped[str | None]
+    orgao_uf: Mapped[str | None]
+    orgao_esfera: Mapped[str | None]
     inicio: Mapped[str | None]
     fim: Mapped[str | None]
-    registro_id: Mapped[int | None] = _ref("registro_bruto.id")
+    ultima_coleta_id: Mapped[int] = _ref("coleta.id")
+    sumiu_em: Mapped[str | None]  # a lista só traz sanções vigentes; as que saem ficam guardadas aqui
+    registro_id: Mapped[int] = _ref("registro_bruto.id")
+
+    pessoa: Mapped[Pessoa] = relationship()
+    registro: Mapped[RegistroBruto] = relationship()
 
 
 class Licitacao(Base):
@@ -366,6 +377,7 @@ class Execucao(Base):
     inicio: Mapped[str]
     fim: Mapped[str | None]
     achados: Mapped[int | None]
+    nao_avaliados: Mapped[int | None]  # faltou um dado para decidir
 
 
 class Indicio(Base):

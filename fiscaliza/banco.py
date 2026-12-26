@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from fiscaliza.cadastro import PROVEDORES, Prefeitura
 from fiscaliza.modelos import Fonte, Provedor
 from fiscaliza.modelos import Prefeitura as PrefeituraNoBanco
+from fiscaliza.normalizar import nome_busca
 
 
 def criar_motor(caminho: Path, chaves_estrangeiras: bool = True) -> Engine:
@@ -23,7 +24,11 @@ def criar_motor(caminho: Path, chaves_estrangeiras: bool = True) -> Engine:
     @event.listens_for(motor, "connect")
     def _ao_conectar(conexao: sqlite3.Connection, _) -> None:
         conexao.isolation_level = None
+        conexao.create_function("nome_busca", 1, lambda nome: nome and nome_busca(nome), deterministic=True)
         conexao.execute(f"PRAGMA foreign_keys = {'ON' if chaves_estrangeiras else 'OFF'}")
+        if not chaves_estrangeiras:
+            # Deixa uma migration recriar uma tabela usada por views sem ter de apagar as views.
+            conexao.execute("PRAGMA legacy_alter_table = ON")
 
     @event.listens_for(motor, "begin")
     def _ao_iniciar(conexao) -> None:
@@ -83,4 +88,14 @@ def registrar_fonte(sessao: Session, prefeitura: Prefeitura) -> Fonte:
     fonte.url_base = prefeitura.url_base
     fonte.config_json = dict(prefeitura.paginas)
     sessao.flush()
+    return fonte
+
+
+def registrar_fonte_nacional(sessao: Session, codigo: str, url_base: str) -> Fonte:
+    """Grava uma fonte que não é de uma prefeitura, como as listas da CGU."""
+    fonte = sessao.scalar(select(Fonte).where(Fonte.codigo == codigo))
+    if fonte is None:
+        fonte = Fonte(codigo=codigo, url_base=url_base)
+        sessao.add(fonte)
+        sessao.flush()
     return fonte

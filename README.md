@@ -8,8 +8,13 @@ busca de inconsistências. Um cruzamento aponta **indícios a verificar**, não 
 | Prefeitura | Provedor | Dados |
 | --- | --- | --- |
 | Canoas/RS | Ábaco | Contratos do ano, com CNPJ e link direto, e folha de servidores do mês |
+| Todas | CGU | Empresas e pessoas punidas no país (CEIS e CNEP) |
 
-As regras de cruzamento e o site ainda não foram feitos. O banco já tem as tabelas para eles.
+| Regra | O que aponta |
+| --- | --- |
+| `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
+
+O site ainda não foi feito. Por enquanto, os indícios aparecem no terminal.
 
 ## Como usar
 
@@ -17,6 +22,8 @@ Com Docker:
 
 ```sh
 docker compose run --rm app coletar canoas --ano 2026 --mes 2026-10
+docker compose run --rm app sancoes
+docker compose run --rm app cruzar
 docker compose run --rm app resumo
 ```
 
@@ -38,7 +45,7 @@ contém dados pessoais. Os arquivos originais podem trazer CPF inteiro. No banco
 
 ## Rodar toda semana
 
-Repita o mesmo comando. O programa baixa a lista atual, compara com o banco e abre só as páginas dos
+Repita os comandos `coletar`, `sancoes` e `cruzar`, nessa ordem. O programa baixa a lista atual, compara com o banco e abre só as páginas dos
 contratos novos ou alterados. A versão anterior fica guardada em `contrato_versao`, e o que saiu do portal
 recebe a data em `contrato.sumiu_em`. A folha do mês é baixada inteira, mas só é regravada se mudou.
 
@@ -50,6 +57,22 @@ conferir todas as páginas, use `--completo` de tempos em tempos, por exemplo um
 Cada registro guarda o link da página onde pode ser conferido (`registro_bruto.url_fonte`), e o arquivo de
 origem guarda a data da coleta. Quando a página não abre direto no registro, `consulta` diz quais filtros
 preencher. Um indício só chega ao site se for aprovado e tiver ao menos uma fonte.
+
+## Regras
+
+Cada regra é um arquivo SQL em `fiscaliza/regras/`. As primeiras linhas trazem `titulo`, `fundamento` e
+`ressalva`, e a consulta devolve as colunas descritas em `fiscaliza/cruzar.py`. Para incluir uma regra,
+acrescente um arquivo. Se uma regra muda, ela vira outra versão e seus indícios precisam de nova revisão.
+
+A confiança diz o quanto os dados sustentam o indício, não a gravidade dele. Em `empresa-punida-contratada`:
+
+- **alta:** inidoneidade ou punição válida em todo o país, ou aplicada pela própria prefeitura;
+- **média:** suspensão da Lei 8.666 dada por outro órgão, ou punição sem alcance informado. O STJ entende que
+  a suspensão vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu;
+- **baixa:** o contrato não informa a data de início, mas a punição cobria o ano inteiro.
+
+Punições restritas a outro órgão ou município não entram, porque não impedem o contrato. As listas da CGU
+trazem só o que está vigente no dia. Uma punição que terminou antes da primeira coleta não é vista.
 
 ## Mudar o banco
 

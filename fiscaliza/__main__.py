@@ -5,13 +5,22 @@ import re
 import sys
 from pathlib import Path
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, case, func, select
 from sqlalchemy.orm import Session
 
 from fiscaliza import banco as bd
-from fiscaliza import cadastro, carga
-from fiscaliza.coletores import COLETORES
-from fiscaliza.modelos import Coleta, Contrato, Pessoa, Prefeitura, ServidorMes
+from fiscaliza import cadastro, carga, cruzar
+from fiscaliza.coletores import COLETORES, cgu
+from fiscaliza.modelos import (
+    Coleta,
+    Contrato,
+    Evidencia,
+    Indicio,
+    Pessoa,
+    Prefeitura,
+    RegistroBruto,
+    ServidorMes,
+)
 
 
 def _mes(valor: str) -> str:
@@ -40,6 +49,8 @@ def main(argumentos: list[str] | None = None) -> int:
         action="store_true",
         help="abre de novo a página de todos os contratos, mesmo sem mudança",
     )
+    comandos.add_parser("sancoes", help="baixa as listas nacionais de empresas e pessoas punidas")
+    comandos.add_parser("cruzar", help="executa as regras e mostra os indícios a verificar")
     comandos.add_parser("resumo", help="mostra o que há no banco")
     opcoes = parser.parse_args(argumentos)
 
@@ -47,6 +58,10 @@ def main(argumentos: list[str] | None = None) -> int:
     try:
         if opcoes.comando == "resumo":
             return _resumo(banco)
+        if opcoes.comando == "sancoes":
+            return _sancoes(banco, opcoes.dados / "originais")
+        if opcoes.comando == "cruzar":
+            return _cruzar(banco)
         prefeituras = cadastro.carregar(opcoes.cadastro)
         if opcoes.prefeitura not in prefeituras:
             parser.error(f"prefeitura não cadastrada; opções: {', '.join(prefeituras)}")
@@ -81,6 +96,53 @@ def _coletar(parser, banco, prefeitura, opcoes) -> int:
                 file=sys.stderr,
             )
     return 1 if falhas else 0
+
+
+def _sancoes(banco: Engine, pasta: Path) -> int:
+    falhas = 0
+    for lista in cgu.LISTAS:
+        try:
+            periodo, r = carga.coletar_sancoes(banco, lista, pasta)
+        except Exception as erro:
+            falhas += 1
+            print(f"{lista}: falhou ({type(erro).__name__}: {erro})", file=sys.stderr)
+            continue
+        if r is None:
+            print(f"{lista}: a lista de {periodo} já estava no banco")
+        else:
+            print(
+                f"{lista} de {periodo}: {r.total} registros,"
+                f" {r.novos} novos, {r.alterados} alterados, {r.sumidos} sumidos"
+            )
+    return 1 if falhas else 0
+
+
+def _cruzar(banco: Engine) -> int:
+    with Session(banco) as sessao:
+        coletadas = set(sessao.scalars(select(Coleta.conjunto).where(Coleta.situacao == "ok")))
+    if faltam := {"contratos", *cgu.LISTAS} - coletadas:
+        print(f"Colete antes: {', '.join(sorted(faltam))}", file=sys.stderr)
+        return 1
+    for regra in cruzar.carregar():
+        r = cruzar.cruzar(banco, regra)
+        print(
+            f"{regra.titulo}: {r.achados} indícios a verificar, {r.novos} novos;"
+            f" {r.nao_avaliados} casos sem dados para avaliar"
+        )
+        print(f"Atenção: {regra.ressalva}")
+        with Session(banco) as sessao:
+            indicios = (
+                select(Indicio)
+                .filter_by(ultima_execucao_id=r.execucao_id)
+                .order_by(case({"alta": 0, "media": 1}, value=Indicio.confianca, else_=2), Indicio.chave)
+            )
+            for indicio in sessao.scalars(indicios):
+                valor = f"{(indicio.valor_centavos or 0) / 100:_.2f}".replace(".", ",").replace("_", ".")
+                print(f"\n[{indicio.confianca}] {indicio.resumo} Valor: R$ {valor}")
+                fontes = select(RegistroBruto).join(Evidencia).where(Evidencia.indicio_id == indicio.id)
+                for fonte in sessao.scalars(fontes.order_by(RegistroBruto.id)):
+                    print(f"  {fonte.url_fonte}" + (f" ({fonte.consulta})" if fonte.consulta else ""))
+    return 0
 
 
 def _resumo(banco: Engine) -> int:
