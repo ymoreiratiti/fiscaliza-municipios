@@ -22,6 +22,7 @@ from fiscaliza.modelos import (
     Regra,
     Revisao,
     Sancao,
+    Socio,
 )
 from fiscaliza.notas import Nota, relevancia
 
@@ -49,6 +50,18 @@ class ItemDoCaso:
     @property
     def confianca(self) -> Nota:
         return Nota(tuple((pontos, motivo) for pontos, motivo in self.indicio.confianca_json))
+
+
+@dataclass
+class NoQuadro:
+    """Uma pessoa ou empresa e o papel dela em cada fornecedor do caso."""
+
+    socio: Socio
+    papeis: list[tuple[Pessoa, Socio]] = field(default_factory=list)
+
+    @property
+    def em_comum(self) -> bool:
+        return len(self.papeis) > 1
 
 
 @dataclass
@@ -127,6 +140,18 @@ class Caso:
     @property
     def empresas(self) -> list[Empresa]:
         return list({e.pessoa_id: e for item in self.itens for e in item.empresas}.values())
+
+    @property
+    def quadro(self) -> list[NoQuadro]:
+        """Sócios e dirigentes dos fornecedores. Quem está em mais de um vem primeiro."""
+        fornecedores = {_empresa(p): p for p in self.fornecedores}
+        pessoas: dict[str, NoQuadro] = {}
+        for raiz, unidade in {_empresa(e.pessoa): e for e in self.empresas}.items():
+            for socio in unidade.quadro:
+                # Sem CPF ou CNPJ, o mesmo nome em duas empresas pode ser de duas pessoas.
+                chave = socio.busca if socio.identificado else f"{raiz} {socio.busca}"
+                pessoas.setdefault(chave, NoQuadro(socio)).papeis.append((fornecedores[raiz], socio))
+        return sorted(pessoas.values(), key=lambda p: (-len(p.papeis), p.socio.nome))
 
     @property
     def fontes(self) -> list[tuple[RegistroBruto, ArquivoOrigem]]:

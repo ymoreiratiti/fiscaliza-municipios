@@ -184,10 +184,12 @@ class Empresa(Base):
     situacao: Mapped[str | None]
     cnae: Mapped[str | None]
     referencia: Mapped[str]  # mês da base da Receita
+    socios: Mapped[int | None]  # quantos a base traz; nulo se o cadastro foi copiado sem os sócios
     registro_id: Mapped[int] = _ref("registro_bruto.id")
 
     pessoa: Mapped[Pessoa] = relationship()
     registro: Mapped["RegistroBruto"] = relationship()
+    quadro: Mapped[list["Socio"]] = relationship(order_by="Socio.nome")
 
 
 class Contato(Base):
@@ -207,13 +209,26 @@ class Contato(Base):
 
 
 class Socio(Base):
+    """Sócio, administrador ou dirigente que o cadastro da empresa informa."""
+
     __tablename__ = "socio"
+    __table_args__ = (CheckConstraint("tipo IN ('PJ','PF')", name="tipo"), Index("socio_busca", "busca"))
 
     empresa_id: Mapped[int] = _ref("empresa.pessoa_id", primary_key=True)
-    pessoa_id: Mapped[int] = _ref("pessoa.id", primary_key=True)
+    # Pessoa: parte visível do CPF e nome. Empresa: os 8 primeiros caracteres do CNPJ.
+    busca: Mapped[str] = mapped_column(primary_key=True)
+    tipo: Mapped[str]
+    nome: Mapped[str]
+    documento: Mapped[str | None]  # como a Receita publica; estrangeiro pode não ter
     qualificacao: Mapped[str | None]
     entrada: Mapped[str | None]
-    referencia: Mapped[str] = mapped_column(primary_key=True)
+    empresas: Mapped[int]  # de quantas empresas ativas no país é sócio
+    sobrenome: Mapped[str | None]
+    sobrenome_socios: Mapped[int | None]  # quantos registros de sócio no país têm o mesmo
+
+    @property
+    def identificado(self) -> bool:
+        return self.documento not in (None, "***000000**")
 
 
 class Sancao(Base):

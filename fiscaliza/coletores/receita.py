@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from fiscaliza.coletores.registro import Registro
-from fiscaliza.formatos import dia, documento
+from fiscaliza.formatos import dia, documento, documento_do_socio
 from fiscaliza.normalizar import mascarar_cpfs
 from fiscaliza.receita.consulta import cadastros
 
@@ -46,4 +46,12 @@ def _legivel(item: dict) -> dict:
         deste = [c for c in item["contatos"] if c["tipo"] == tipo]
         if deste:
             campos[nome] = [f"{c['texto']} (empresas ativas no país: {c['empresas']})" for c in deste]
+    if "socios" in item:
+        campos["Sócios e dirigentes"] = [_socio(s) for s in item["socios"]] or "Nenhum na base"
     return campos
+
+
+def _socio(socio: dict) -> str:
+    partes = [socio["nome"], documento_do_socio(socio["documento"], socio["tipo"])]
+    partes.append(socio["qualificacao"] or "qualificação não informada")
+    return ", ".join(partes) + (f" desde {dia(socio['entrada'])}" if socio["entrada"] else "")

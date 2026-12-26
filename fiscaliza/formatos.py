@@ -26,6 +26,13 @@ def documento(valor: str | None) -> str:
     return valor or "não informado"
 
 
+def documento_do_socio(valor: str | None, tipo: str) -> str:
+    """A Receita publica só o meio do CPF ou, de empresa sócia, o começo do CNPJ."""
+    if not valor:
+        return "sem documento na base"
+    return f"CNPJ {valor[:2]}.{valor[2:5]}.{valor[5:]}" if tipo == "PJ" else f"CPF {valor}"
+
+
 def campos(dados: object, prefixo: str = "") -> list[tuple[str, str]]:
     """Registro original como lista de campo e valor, sem os vazios."""
     if isinstance(dados, dict):
@@ -38,4 +45,11 @@ def campos(dados: object, prefixo: str = "") -> list[tuple[str, str]]:
     return [(prefixo, str(dados))] if str(dados or "").strip() else []
 
 
-FILTROS = {"reais": reais, "dia": dia, "momento": momento, "documento": documento, "campos": campos}
+FILTROS = {
+    "reais": reais,
+    "dia": dia,
+    "momento": momento,
+    "documento": documento,
+    "documento_do_socio": documento_do_socio,
+    "campos": campos,
+}

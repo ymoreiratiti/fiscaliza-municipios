@@ -34,6 +34,7 @@ from fiscaliza.modelos import (
     Sancao,
     SancaoVersao,
     ServidorMes,
+    Socio,
 )
 from fiscaliza.normalizar import nome_busca
 from fiscaliza.receita.carga import base_atual, mes_carregado
@@ -178,13 +179,14 @@ def gravar_licitacoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
 def baixar_cadastros(banco: Engine, ibge: str, pasta: Path) -> int | None:
     """Consulta na base da Receita quem vendeu ou disputou licitação e falta no banco, ou mudou de mês.
 
+    Também traz de novo os que foram copiados antes de o programa ler os sócios.
     Devolve None se todos já estão no banco com o mês da base em uso.
     """
     config = Config(pasta / "receita-federal")
     base, mes = base_atual(config.pasta), mes_carregado(config.pasta)
     if base is None:
         raise SemBaseDaReceita("A base da Receita ainda não foi carregada")
-    atualizadas = select(Empresa.pessoa_id).where(Empresa.referencia == mes)
+    atualizadas = select(Empresa.pessoa_id).where(Empresa.referencia == mes, Empresa.socios.is_not(None))
     with Session(banco) as sessao, sessao.begin():
         fornecedores = select(Contrato.fornecedor_id).where(
             Contrato.prefeitura_ibge == ibge, Contrato.fornecedor_id.is_not(None)
@@ -521,8 +523,14 @@ def _gravar_cadastros(sessao: Session, arquivo_id, registros) -> Resultado:
             resultado.alterados += 1
         for campo in ("abertura", "situacao", "cnae", "referencia"):
             setattr(empresa, campo, campos[campo])
+        # Um arquivo baixado por uma versão anterior não traz os sócios.
+        socios = {s["busca"]: s for s in campos.get("socios", [])}
+        empresa.socios = len(socios) if "socios" in campos else None
         empresa.registro = RegistroBruto(**_original(arquivo_id, registro))
         sessao.flush()
+        sessao.execute(delete(Socio).filter_by(empresa_id=pessoa.id))
+        if socios:
+            sessao.execute(insert(Socio), [s | {"empresa_id": pessoa.id} for s in socios.values()])
         sessao.execute(delete(Contato).filter_by(empresa_id=pessoa.id))
         # Dois CPFs mascarados podem ficar iguais, então a chave é conferida de novo.
         contatos = {(c["tipo"], c["busca"]): c for c in campos["contatos"]}

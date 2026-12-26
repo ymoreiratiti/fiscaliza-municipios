@@ -5,8 +5,8 @@
 | Regra | O que aponta |
 | --- | --- |
 | `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
-| `fornecedores-ligados` | Fornecedores diferentes da mesma prefeitura com o mesmo endereço, telefone ou e-mail na Receita |
-| `ligados-na-mesma-licitacao` | Empresas com o mesmo endereço, telefone ou e-mail que participaram da mesma licitação |
+| `fornecedores-ligados` | Fornecedores diferentes da mesma prefeitura com sócio, endereço, telefone ou e-mail em comum na Receita |
+| `ligados-na-mesma-licitacao` | Empresas ligadas por sócio ou contato que participaram da mesma licitação |
 
 ## Do indício ao tribunal de contas
 
@@ -61,7 +61,23 @@ multiplicação das duas, com os casos descartados no fim.
 ## Fornecedores ligados
 
 Compara o cadastro dos fornecedores da mesma prefeitura na Receita. Cada par de empresas é um indício, e matriz e filiais
-contam como uma só.
+contam como uma só. Um sócio em comum basta para gerar o indício, mesmo sem contato igual.
+
+| Vínculo entre as empresas | Pontos |
+| --- | --- |
+| Uma é sócia da outra | 70 |
+| Mesmo sócio nas duas, pessoa ou empresa | 60 |
+| Mesma pessoa nas duas, mas em ao menos uma só como administrador, diretor ou presidente | 40 |
+| Mesmo sócio ou dirigente, que participa de mais de 50 empresas ativas | 25 |
+| Sócios diferentes com o mesmo sobrenome, pouco comum no país | 10 |
+
+- Vale só o vínculo mais forte do par, somado aos contatos iguais. O painel lista todos os sócios e marca os que estão nas duas.
+- A Receita publica o nome e os 6 números do meio do CPF. A regra exige os dois iguais. O sócio empresa é comparado pelo CNPJ.
+- O sobrenome só reforça um par que já tem contato igual e não tem sócio em comum. Não vai para o dossiê, porque não prova
+  parentesco. Pouco comum é ter até 10 mil registros de sócio no país, o que deixa de fora Silva, Santos e parecidos.
+- Consórcio e empresa que faz parte dele não contam como ligados, porque ele existe para somar empresas.
+- MEI e empresário individual não têm sócios na base, então o dono deles não é comparado.
+- O quadro é o do mês da base. Quem já saiu da empresa não aparece.
 
 Quanto mais empresas ativas no país usam o mesmo contato, menos ele vale. Prédio comercial, coworking e escritório de
 contabilidade são divididos sem nada de errado.
@@ -79,14 +95,14 @@ contabilidade são divididos sem nada de errado.
   "KM 5".
 - A rua precisa estar escrita igual, fora acentos e maiúsculas. Uma abreviação diferente pode esconder uma ligação.
 
-Dividir um contato não é irregular. O que merece verificação é se as empresas disputaram a mesma licitação como concorrentes,
-e disso cuida a próxima regra.
+Ter o mesmo dono ou dividir um contato não é irregular. O que merece verificação é se as empresas disputaram a mesma
+licitação como concorrentes, e disso cuida a próxima regra.
 
 ## Ligadas na mesma licitação
 
 Compara todos os participantes de cada licitação, tenham vencido ou não. Cada par em cada licitação é um indício.
 
-Os contatos têm os mesmos pesos da regra anterior. A eles se soma o que as duas disputaram:
+Sócios e contatos têm os mesmos pesos da regra anterior. A eles se soma o que as duas disputaram:
 
 | O que as duas disputaram | Pontos |
 | --- | --- |
@@ -119,6 +135,6 @@ Os contatos têm os mesmos pesos da regra anterior. A eles se soma o que as duas
 
 `precisa` aceita `contratos`, `licitacoes`, `servidores`, `CEIS`, `CNEP` e `receita`. A regra é pulada enquanto faltar algum.
 
-Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Se a mudança é só de texto ou
-de fator, e a regra acha os mesmos indícios, inclua `-- continua: <sql_sha256 da versão anterior>` para manter as revisões. Mudar só `precisa`, a gravidade
-ou os pesos refaz as notas e mantém as revisões.
+Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Se a consulta
+nova acha tudo o que a anterior achava, com as mesmas chaves, inclua `-- continua: <sql_sha256 da versão anterior>` para manter
+as revisões. Mudar só `precisa`, a gravidade ou os pesos refaz as notas e mantém as revisões.

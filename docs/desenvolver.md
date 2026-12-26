@@ -55,7 +55,7 @@ O PNCP não substitui o tribunal: a API pública dele traz os vencedores de cada
 
    ```sh
    alembic upgrade head
-   alembic revision --autogenerate --rev-id 0008 -m "o que mudou"
+   alembic revision --autogenerate --rev-id 0010 -m "o que mudou"
    python docs/gerar_diagramas.py
    ```
 

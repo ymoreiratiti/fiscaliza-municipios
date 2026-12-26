@@ -5,7 +5,7 @@ import re
 import zipfile
 
 import pytest
-from conftest import PREFEITURA, REGRAS, contrato, estabelecimento
+from conftest import PREFEITURA, REGRAS, contrato, estabelecimento, socio
 from portais.licitacon import CPF, LINK, A, B, C, Dados
 from sqlalchemy.orm import Session
 from test_fornecedores_ligados import EMAIL, FONE
@@ -56,8 +56,8 @@ def test_par_ligado_na_mesma_licitacao(disputa, cruzamento):
     ((chave, nota, valor, resumo, _),) = indicios(cruzamento)
     assert (chave, nota, valor) == ("0000000|11111111|22222222|2026-PCE-7", 60, None)
     assert resumo == (
-        "EMPRESA 1 e EMPRESA 2 participaram da mesma licitação (Pregão eletrônico 7/2026) e têm em comum, no "
-        "cadastro da Receita de 12/2026, e-mail dono@exemplo.invalid. Nenhuma aparece como vencedora."
+        "EMPRESA 1 e EMPRESA 2 participaram da mesma licitação (Pregão eletrônico 7/2026). No "
+        "cadastro da Receita de 12/2026: mesmo e-mail dono@exemplo.invalid. Nenhuma aparece como vencedora."
     )
     assert disputa.executar().novos == 0
 
@@ -101,6 +101,56 @@ def test_valor_e_o_que_o_par_venceu(disputa, cruzamento):
     disputa.executar()
     ((_, _, valor, resumo, _),) = indicios(cruzamento)
     assert (valor, resumo.endswith("EMPRESA 1 venceu.")) == (10000, True)
+
+
+@pytest.mark.parametrize(
+    ("socios", "nota", "texto"),
+    [
+        ([socio(A), socio(B)], 60, "mesmo sócio, MARIA EXEMPLO ZYWIEC (CPF ***456789**), "),
+        ([socio(A), socio(B, qualificacao="05")], 40, "mesma pessoa, MARIA EXEMPLO ZYWIEC"),
+        (
+            [socio(A, nome="EMPRESA 2", documento=B[:8], qualificacao="22")],
+            70,
+            "EMPRESA 2 faz parte de EMPRESA 1",
+        ),
+        ([socio(A), socio(B, documento="***111222**")], None, None),  # homônimo
+        ([socio(A, documento="***000000**"), socio(B, documento="***000000**")], None, None),
+        ([socio(A), socio(C)], None, None),  # C não participou
+    ],
+)
+def test_socio_em_comum_liga_sem_contato_igual(disputa, cruzamento, socios, nota, texto):
+    cruzamento.carregar_receita(*map(estabelecimento, (A, B, C)), socios=socios)
+    disputa.licitacao("7", A, B, nivel="L")
+    disputa.executar()
+    linhas = indicios(cruzamento)
+    assert [linha[1] for linha in linhas] == ([nota] if nota else [])
+    assert not nota or texto in linhas[0][3]
+
+
+def test_socio_soma_com_contato_e_lote(disputa, cruzamento):
+    cruzamento.carregar_receita(
+        estabelecimento(A, **FONE), estabelecimento(B, **FONE), socios=[socio(A), socio(B)]
+    )
+    chave = disputa.licitacao("7", A, B, nivel="L")
+    for documento in (A, B):
+        disputa.proposta(chave, documento, "1", "100")
+    disputa.executar()
+    ((_, nota, _, resumo, conta),) = indicios(cruzamento)
+    assert nota == 100 and [pontos for pontos, _ in conta[:3]] == [60, 30, 20]
+    assert resumo.index("mesmo sócio") < resumo.index("mesmo telefone")
+
+
+def test_sobrenome_raro_so_reforca(disputa, cruzamento):
+    parentes = [socio(A), socio(B, nome="JOSE ZYWIEC", documento="***111222**")]
+    disputa.licitacao("7", A, B, nivel="L")
+    cruzamento.carregar_receita(estabelecimento(A), estabelecimento(B), socios=parentes)
+    assert disputa.executar().achados == 0
+    cruzamento.carregar_receita(
+        estabelecimento(A, **FONE), estabelecimento(B, **FONE), socios=parentes, mes="2027-01"
+    )
+    disputa.executar()
+    ((_, nota, _, resumo, _),) = indicios(cruzamento)
+    assert nota == 40 and "ZYWIEC" not in resumo
 
 
 def test_matriz_e_filial_sao_a_mesma_empresa(disputa, cruzamento):

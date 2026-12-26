@@ -47,6 +47,19 @@
 </table></div>
 {% endif %}
 
+{% if caso.quadro %}
+<h2>Sócios e dirigentes</h2>
+<p class="dados">Quem está em mais de uma das empresas vem primeiro. A Receita publica só parte do CPF.</p>
+<div class="rolagem"><table>
+  <thead><tr><th>Nome</th><th>Documento</th><th>Empresa e função</th></tr></thead>
+  <tbody>
+  {% for p in caso.quadro %}
+  <tr><td>{% if p.em_comum %}<strong>{{ p.socio.nome }}</strong><br><small>em comum</small>{% else %}{{ p.socio.nome }}{% endif %}</td><td>{{ p.socio.documento | documento_do_socio(p.socio.tipo) }}</td><td>{% for fornecedor, s in p.papeis %}{{ fornecedor.nome }}: {{ s.qualificacao or "função não informada" }}{% if s.entrada %}, desde {{ s.entrada | dia }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+
 <h2>Notas do caso</h2>
 <div class="notas">
   <section><h3>Confiança {{ caso.confianca.valor }}, {{ caso.confianca.faixa }}</h3>{{ conta(caso.confianca) }}{% if caso.itens | length > 1 %}<p class="dados">É a nota do indício mais forte.</p>{% endif %}</section>

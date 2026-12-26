@@ -1,8 +1,13 @@
--- titulo: Empresas com o mesmo contato na mesma licitação
+-- titulo: Empresas ligadas por sócio ou contato na mesma licitação
 -- fundamento: Lei 14.133/2021, art. 5º (competitividade e igualdade) e art. 14, V (empresas controladoras, controladas ou coligadas concorrendo entre si)
--- ressalva: Dividir endereço, telefone ou e-mail não prova que as empresas têm o mesmo dono nem que combinaram propostas. Prédio comercial, coworking e escritório de contabilidade também explicam contatos iguais. Confira na página da licitação se as duas disputaram o mesmo lote, os lances e quem assinou as propostas. O cadastro da Receita é o do mês da base e pode ser diferente do que valia na data da licitação.
+-- ressalva: Ter o mesmo sócio, endereço, telefone ou e-mail não prova que as empresas combinaram propostas. Prédio comercial, coworking e escritório de contabilidade também explicam contatos iguais. Confira na página da licitação se as duas disputaram o mesmo lote, os lances e quem assinou as propostas. A Receita publica só parte do CPF dos sócios, então a identidade precisa ser confirmada. O cadastro da Receita é o do mês da base e pode ser diferente do que valia na data da licitação.
 -- precisa: licitacoes, receita
 -- gravidade: 30
+-- peso socia_da_outra: 70
+-- peso socio_comum: 60
+-- peso dirigente_comum: 40
+-- peso socio_de_muitas: 25
+-- peso sobrenome_raro: 10
 -- peso email_exclusivo: 40
 -- peso email_raro: 25
 -- peso email_comum: 10
@@ -42,21 +47,69 @@ comum AS MATERIALIZED (
   JOIN contato y ON y.empresa_id = b.pessoa_id AND y.tipo = x.tipo AND y.busca = x.busca
   GROUP BY a.licitacao_id, a.raiz, b.raiz, x.tipo
 ),
+-- Um sócio por linha, mesmo com várias unidades. CPF publicado só com zeros não identifica
+-- ninguém. Um consórcio existe para somar empresas, então fazer parte dele não é um vínculo a verificar.
+quadro AS MATERIALIZED (
+  SELECT u.licitacao_id, u.raiz, s.busca, s.tipo, s.nome, s.documento, s.empresas, s.sobrenome,
+    s.sobrenome_socios, coalesce(s.qualificacao, 'qualificação não informada') AS qualificacao,
+    coalesce(s.qualificacao LIKE 'Sócio%' OR s.qualificacao LIKE 'Titular%', 0) AS dono
+  FROM unidade u JOIN socio s ON s.empresa_id = u.pessoa_id
+  WHERE s.documento IS NOT NULL AND s.documento <> '***000000**'
+    AND s.qualificacao IS NOT 'Sociedade Consorciada'
+  GROUP BY u.licitacao_id, u.raiz, s.busca
+),
+sociedade AS MATERIALIZED (
+  SELECT a.licitacao_id, a.raiz AS raiz_a, b.raiz AS raiz_b,
+    CASE WHEN a.empresas > 50 THEN 'socio_de_muitas'
+      WHEN a.dono AND b.dono THEN 'socio_comum' ELSE 'dirigente_comum' END AS codigo,
+    a.nome || ' (' || CASE a.tipo WHEN 'PF' THEN 'CPF ' || a.documento
+      ELSE 'CNPJ ' || substr(a.documento, 1, 2) || '.' || substr(a.documento, 3, 3) || '.' || substr(a.documento, 6)
+      END || '), ' || CASE WHEN a.qualificacao = b.qualificacao THEN a.qualificacao || ' nas duas'
+      ELSE a.qualificacao || ' em ' || ea.nome || ' e ' || b.qualificacao || ' em ' || eb.nome END AS texto,
+    a.empresas
+  FROM quadro a
+  JOIN quadro b ON b.busca = a.busca AND b.licitacao_id = a.licitacao_id AND a.raiz < b.raiz
+  JOIN empresa_na_licitacao ea ON ea.licitacao_id = a.licitacao_id AND ea.raiz = a.raiz
+  JOIN empresa_na_licitacao eb ON eb.licitacao_id = b.licitacao_id AND eb.raiz = b.raiz
+  UNION ALL
+  -- Uma empresa é sócia da outra. A busca de uma empresa sócia é a raiz do CNPJ dela.
+  SELECT q.licitacao_id, min(q.raiz, q.busca), max(q.raiz, q.busca),
+    'socia_da_outra', s.nome || ' faz parte de ' || e.nome || ', como ' || q.qualificacao, NULL
+  FROM quadro q
+  JOIN empresa_na_licitacao s ON s.licitacao_id = q.licitacao_id AND s.raiz = q.busca
+  JOIN empresa_na_licitacao e ON e.licitacao_id = q.licitacao_id AND e.raiz = q.raiz
+),
 -- O mesmo prédio em salas diferentes é comum demais: só reforça um par que já divide outro contato.
 par AS MATERIALIZED (
-  SELECT licitacao_id, raiz_a, raiz_b FROM comum
-  WHERE tipo <> 'predio' AND empresas <= 50
-  GROUP BY licitacao_id, raiz_a, raiz_b
+  SELECT licitacao_id, raiz_a, raiz_b FROM comum WHERE tipo <> 'predio' AND empresas <= 50
+  UNION
+  SELECT licitacao_id, raiz_a, raiz_b FROM sociedade
 ),
 descrito AS MATERIALIZED (
   SELECT k.*,
     CASE k.tipo WHEN 'email' THEN 'e-mail' WHEN 'telefone' THEN 'telefone' WHEN 'endereco' THEN 'endereço'
       ELSE 'prédio, em outra sala ou sem informar a sala:' END || ' ' || k.texto AS nome,
-    CASE k.tipo WHEN 'email' THEN 1 WHEN 'telefone' THEN 2 ELSE 3 END AS ordem
+    CASE k.tipo WHEN 'email' THEN 3 WHEN 'telefone' THEN 4 ELSE 5 END AS ordem
   FROM comum k JOIN par USING (licitacao_id, raiz_a, raiz_b)
   WHERE k.tipo <> 'predio' OR NOT EXISTS (
     SELECT 1 FROM comum e WHERE e.tipo = 'endereco' AND e.licitacao_id = k.licitacao_id
       AND e.raiz_a = k.raiz_a AND e.raiz_b = k.raiz_b)
+),
+-- Cada par ganha os pontos do vínculo societário mais forte. O resumo cita todos.
+vinculo AS (
+  SELECT s.licitacao_id, s.raiz_a, s.raiz_b, p.ordem, s.codigo,
+    CASE s.codigo WHEN 'socia_da_outra' THEN '' WHEN 'dirigente_comum' THEN 'mesma pessoa, '
+      ELSE 'mesmo sócio, ' END || s.texto AS nome,
+    CASE WHEN s.codigo = 'socio_de_muitas' THEN '. Empresas ativas no país de que participa: ' || s.empresas
+      ELSE '' END AS detalhe
+  FROM sociedade s JOIN (
+    SELECT 'socia_da_outra' AS codigo, 1.0 AS ordem UNION ALL SELECT 'socio_comum', 1.1
+    UNION ALL SELECT 'dirigente_comum', 1.2 UNION ALL SELECT 'socio_de_muitas', 1.3) p USING (codigo)
+),
+ligacao AS (
+  SELECT licitacao_id, raiz_a, raiz_b, ordem, nome FROM vinculo
+  UNION ALL
+  SELECT licitacao_id, raiz_a, raiz_b, ordem, 'mesmo ' || nome FROM descrito
 ),
 oferta AS MATERIALIZED (
   SELECT DISTINCT o.licitacao_id, u.raiz, o.lote
@@ -72,6 +125,24 @@ objeto AS MATERIALIZED (
   FROM par p
 ),
 fator AS (
+  SELECT licitacao_id, raiz_a, raiz_b, min(ordem) AS ordem, codigo, group_concat(nome || detalhe, '; ') AS motivo
+  FROM (SELECT * FROM vinculo ORDER BY ordem, nome) v
+  WHERE ordem = (SELECT min(o.ordem) FROM vinculo o WHERE o.licitacao_id = v.licitacao_id
+    AND o.raiz_a = v.raiz_a AND o.raiz_b = v.raiz_b)
+  GROUP BY licitacao_id, raiz_a, raiz_b
+  UNION ALL
+  -- Sobrenome igual não liga ninguém: só reforça um par já ligado, e só se for pouco comum.
+  SELECT p.licitacao_id, p.raiz_a, p.raiz_b, 2, 'sobrenome_raro',
+    'sócios diferentes com o sobrenome ' || group_concat(DISTINCT a.sobrenome)
+      || ', pouco comum no país. Podem ser parentes, mas isso não prova'
+  FROM par p
+  JOIN quadro a ON a.licitacao_id = p.licitacao_id AND a.raiz = p.raiz_a
+  JOIN quadro b ON b.licitacao_id = p.licitacao_id AND b.raiz = p.raiz_b
+    AND b.sobrenome = a.sobrenome AND b.busca <> a.busca
+  WHERE a.sobrenome_socios <= 10000 AND NOT EXISTS (SELECT 1 FROM sociedade s
+    WHERE s.licitacao_id = p.licitacao_id AND s.raiz_a = p.raiz_a AND s.raiz_b = p.raiz_b)
+  GROUP BY p.licitacao_id, p.raiz_a, p.raiz_b
+  UNION ALL
   SELECT licitacao_id, raiz_a, raiz_b, ordem,
     CASE WHEN empresas > 50 THEN 'muito_comum'
       ELSE tipo || CASE WHEN empresas <= 3 THEN '_exclusivo' WHEN empresas <= 10 THEN '_raro' ELSE '_comum' END
@@ -79,7 +150,7 @@ fator AS (
     'mesmo ' || nome || '. Empresas ativas no país que o usam: ' || empresas AS motivo
   FROM descrito
   UNION ALL
-  SELECT DISTINCT licitacao_id, raiz_a, raiz_b, 4, 'contabilidade',
+  SELECT DISTINCT licitacao_id, raiz_a, raiz_b, 6, 'contabilidade',
     'o e-mail parece ser de um escritório de contabilidade, que atende várias empresas'
   FROM descrito d
   WHERE tipo IN ('email', 'telefone') AND EXISTS (
@@ -88,7 +159,7 @@ fator AS (
       AND (e.busca LIKE '%contab%' OR e.busca LIKE '%contador%'
         OR e.busca LIKE '%escritorio%' OR e.busca LIKE '%assessoria%'))
   UNION ALL
-  SELECT licitacao_id, raiz_a, raiz_b, 5,
+  SELECT licitacao_id, raiz_a, raiz_b, 7,
     CASE WHEN lotes IS NOT NULL THEN 'mesmo_objeto' WHEN com_proposta = 2 THEN 'objetos_diferentes'
       ELSE 'objeto_desconhecido' END,
     CASE WHEN lotes = 'global' THEN 'as duas disputaram a licitação inteira, que não é dividida em lotes'
@@ -102,11 +173,11 @@ SELECT
   l.prefeitura_ibge,
   min(a.pessoa_id, b.pessoa_id) AS pessoa_id,
   a.nome || ' e ' || b.nome || ' participaram da mesma licitação (' || l.modalidade || ' ' || l.numero
-    || ') e têm em comum, no cadastro da Receita de '
+    || '). No cadastro da Receita de '
     || (SELECT max(substr(e.referencia, 6, 2) || '/' || substr(e.referencia, 1, 4)) FROM empresa e
-        WHERE e.pessoa_id = a.pessoa_id) || ', '
-    || (SELECT group_concat(nome, '; ') FROM (SELECT nome FROM descrito d WHERE d.licitacao_id = o.licitacao_id
-        AND d.raiz_a = o.raiz_a AND d.raiz_b = o.raiz_b ORDER BY ordem)) || '. '
+        WHERE e.pessoa_id = a.pessoa_id) || ': '
+    || (SELECT group_concat(nome, '; ') FROM (SELECT nome FROM ligacao d WHERE d.licitacao_id = o.licitacao_id
+        AND d.raiz_a = o.raiz_a AND d.raiz_b = o.raiz_b ORDER BY ordem, nome)) || '. '
     || CASE WHEN a.venceu AND b.venceu THEN 'As duas venceram alguma parte.'
         WHEN a.venceu THEN a.nome || ' venceu.' WHEN b.venceu THEN b.nome || ' venceu.'
         ELSE 'Nenhuma aparece como vencedora.' END AS resumo,

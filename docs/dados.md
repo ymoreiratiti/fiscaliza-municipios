@@ -116,6 +116,10 @@ mesmo com as punições e as licitações.
 `contato.busca` é o valor num formato que permite comparar, e `contato.empresas` conta quantas empresas ativas no país usam
 o mesmo. Uma `empresa` sem `situacao` é um CNPJ que não está na base.
 
+`socio` traz os sócios e dirigentes desses fornecedores, e `socio.empresas` conta de quantas empresas ativas cada um
+participa. `empresa.socios` é quantos a base informa. Se for nulo, o cadastro foi copiado por uma versão antiga do programa, e
+a próxima execução busca de novo.
+
 <!-- diagrama dados -->
 
 ```mermaid
@@ -194,6 +198,7 @@ erDiagram
         text situacao
         text cnae
         text referencia
+        integer socios
         integer registro_id FK
     }
     contato {
@@ -202,6 +207,18 @@ erDiagram
         text busca PK
         text texto
         integer empresas
+    }
+    socio {
+        integer empresa_id PK, FK
+        text busca PK
+        text tipo
+        text nome
+        text documento
+        text qualificacao
+        text entrada
+        integer empresas
+        text sobrenome
+        integer sobrenome_socios
     }
     pessoa ||--o{ sancao : "pessoa_id"
     coleta ||--o{ sancao : "ultima_coleta_id"
@@ -225,6 +242,7 @@ erDiagram
     pessoa ||--o| empresa : "pessoa_id"
     registro_bruto ||--o{ empresa : "registro_id"
     empresa ||--o{ contato : "empresa_id"
+    empresa ||--o{ socio : "empresa_id"
 ```
 
 <!-- fim -->
@@ -417,13 +435,6 @@ erDiagram
         integer valor_centavos
         integer registro_id FK
     }
-    socio {
-        integer empresa_id PK, FK
-        integer pessoa_id PK, FK
-        text qualificacao
-        text entrada
-        text referencia PK
-    }
     identificacao {
         integer id PK
         integer de_pessoa_id FK
@@ -446,8 +457,6 @@ erDiagram
     pessoa |o--o{ despesa : "credor_id"
     contrato |o--o{ despesa : "contrato_id"
     registro_bruto ||--o{ despesa : "registro_id"
-    empresa ||--o{ socio : "empresa_id"
-    pessoa ||--o{ socio : "pessoa_id"
     pessoa ||--o{ identificacao : "de_pessoa_id"
     pessoa ||--o{ identificacao : "para_pessoa_id"
 ```
@@ -463,6 +472,7 @@ com o `fiscaliza.db`: o caminho entre os dois é o CNPJ, comparando os 8 primeir
 - O CNPJ completo é `cnpj_basico || cnpj_ordem || cnpj_dv`, em `estabelecimentos`.
 - `socios.documento` traz o CPF mascarado ou, se o sócio for empresa, só os 8 primeiros caracteres do CNPJ dela.
 - `municipio` é o código da Receita, não o do IBGE.
+- MEI e empresário individual não têm linha em `socios`. O dono aparece só na razão social.
 - `socios_por_nome` repete os sócios ordenados por nome, sem acento, para a busca ser rápida.
 - `carga` diz o mês e a fonte da base. `arquivos` diz quantas linhas vieram de cada zip.
 - O DuckDB não declara chaves. As linhas do diagrama são as ligações usadas nas consultas, e alguns códigos não têm
