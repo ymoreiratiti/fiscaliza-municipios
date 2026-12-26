@@ -93,6 +93,8 @@ class Coleta(Base):
     situacao: Mapped[str] = mapped_column(server_default="em_andamento")
     erro: Mapped[str | None]
 
+    fonte: Mapped[Fonte] = relationship()
+
 
 class ArquivoOrigem(Base):
     __tablename__ = "arquivo_origem"
@@ -406,6 +408,42 @@ class Evidencia(Base):
 
     indicio_id: Mapped[int] = _ref("indicio.id", primary_key=True)
     registro_id: Mapped[int] = _ref("registro_bruto.id", primary_key=True)
+
+
+class Dossie(Base):
+    """PDF gerado com os indícios aprovados de um caso. Um caso é uma regra, uma prefeitura e uma pessoa."""
+
+    __tablename__ = "dossie"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    regra_codigo: Mapped[str]
+    prefeitura_ibge: Mapped[str] = _ref("prefeitura.ibge")
+    pessoa_id: Mapped[int] = _ref("pessoa.id")
+    criado_em: Mapped[str]
+    caminho: Mapped[str]
+    sha256: Mapped[str]
+
+    envio: Mapped["Envio | None"] = relationship()
+
+
+class DossieIndicio(Base):
+    __tablename__ = "dossie_indicio"
+
+    dossie_id: Mapped[int] = _ref("dossie.id", primary_key=True)
+    indicio_id: Mapped[int] = _ref("indicio.id", primary_key=True)
+
+
+class Envio(Base):
+    """O envio é feito à mão, no site do órgão. Aqui fica só o registro."""
+
+    __tablename__ = "envio"
+
+    dossie_id: Mapped[int] = _ref("dossie.id", primary_key=True)
+    orgao: Mapped[str]
+    enviado_em: Mapped[str]
+    protocolo: Mapped[str | None]
+    respondido_em: Mapped[str | None]
+    resposta: Mapped[str | None]
 
 
 class Revisao(Base):

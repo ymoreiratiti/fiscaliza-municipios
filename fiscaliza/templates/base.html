@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}{% endblock %} · Fiscaliza Municípios</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='estilo.css') }}">
+  <script src="{{ url_for('static', filename='painel.js') }}" defer></script>
+</head>
+<body>
+  <header><a href="{{ url_for('inicio') }}">Fiscaliza Municípios</a><span>Painel local. Indícios a verificar, não provas.</span></header>
+  <main>
+    {% for tipo, texto in get_flashed_messages(with_categories=true) %}
+    <p class="aviso {{ tipo }}" role="status">{{ texto }}</p>
+    {% endfor %}
+    {% block corpo %}{% endblock %}
+  </main>
+</body>
+</html>

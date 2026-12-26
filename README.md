@@ -14,7 +14,7 @@ busca de inconsistências. Um cruzamento aponta **indícios a verificar**, não 
 | --- | --- |
 | `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
 
-O site ainda não foi feito. Por enquanto, os indícios aparecem no terminal.
+O resultado aparece num painel que só abre no seu computador. Nada é publicado na internet.
 
 ## Como usar
 
@@ -25,6 +25,12 @@ docker compose run --rm app coletar canoas --ano 2026 --mes 2026-10
 docker compose run --rm app sancoes
 docker compose run --rm app cruzar
 docker compose run --rm app resumo
+```
+
+Para revisar os casos, abra o painel e acesse <http://localhost:8000>:
+
+```sh
+docker compose up painel
 ```
 
 `--ano` traz os contratos numerados naquele ano e `--mes`, a folha de servidores. Use um ou os dois.
@@ -58,7 +64,20 @@ conferir todas as páginas, use `--completo` de tempos em tempos, por exemplo um
 
 Cada registro guarda o link da página onde pode ser conferido (`registro_bruto.url_fonte`), e o arquivo de
 origem guarda a data da coleta. Quando a página não abre direto no registro, `consulta` diz quais filtros
-preencher. Um indício só chega ao site se for aprovado e tiver ao menos uma fonte.
+preencher. Um indício só entra no dossiê se for aprovado.
+
+## Do indício ao tribunal de contas
+
+1. No painel, abra o caso, confira os links e aprove ou descarte cada indício, anotando o motivo.
+2. Gere o dossiê em PDF. Ele traz só os indícios aprovados, com valores, links, ressalvas, uma imagem atual da
+   página de cada contrato e o código que identifica cada arquivo coletado. Os PDFs ficam em `dados/dossies/`.
+3. Leia o PDF inteiro e envie você mesmo pelo site do órgão. O programa não envia nada.
+4. Registre no painel a data, o protocolo e, depois, a resposta.
+
+A página da CGU não é fotografada, porque bloqueia acesso automático. O anexo traz os dados da lista oficial. A
+página de contrato com pessoa física também não, porque mostra o CPF inteiro.
+
+O painel não tem senha. Não o exponha na rede nem na internet.
 
 ## Regras
 

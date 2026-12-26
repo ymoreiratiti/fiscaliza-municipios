@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block titulo %}{{ caso.pessoa.nome }}{% endblock %}
+{% block corpo %}
+{% set destino = {'regra': caso.regra.codigo, 'ibge': caso.prefeitura.ibge, 'pessoa_id': caso.pessoa.id} %}
+<h1>{{ caso.pessoa.nome }}</h1>
+<p>{{ caso.pessoa.documento | documento }}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
+<p class="ressalva"><strong>Antes de decidir:</strong> {{ caso.regra.ressalva }} Abra as fontes de cada indício e confira.</p>
+
+<h2>Indícios</h2>
+<form method="post" action="{{ url_for('revisar', **destino) }}">
+  <p><label><input type="checkbox" data-marcar-todos> Marcar todos</label></p>
+  {% for item in caso.itens %}
+  <article>
+    <input type="checkbox" name="indicio" value="{{ item.indicio.id }}" id="i{{ item.indicio.id }}">
+    <div>
+      <label for="i{{ item.indicio.id }}">{{ item.indicio.resumo }}</label>
+      <p class="dados">Valor: {{ item.indicio.valor_centavos | reais }}. Confiança: {{ {'alta': 'alta', 'media': 'média', 'baixa': 'baixa'}[item.indicio.confianca] }}.
+        <strong class="{{ item.situacao }}">{{ situacoes[item.situacao] }}</strong>{% if item.revisao %}: {{ item.revisao.motivo }}{% endif %}</p>
+      <ul class="fontes">
+      {% for registro, arquivo in item.fontes %}
+        <li><a href="{{ registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ registro.url_fonte }}</a><br><small>Coletado em {{ arquivo.baixado_em | momento }}.{% if registro.consulta %} {{ registro.consulta }}{% endif %}</small></li>
+      {% endfor %}
+      </ul>
+    </div>
+  </article>
+  {% endfor %}
+  <fieldset>
+    <legend>Decidir sobre os marcados</legend>
+    <label for="motivo">O que você conferiu, ou por que descarta</label>
+    <textarea id="motivo" name="motivo" rows="3" required></textarea>
+    <button name="decisao" value="aprovado">Aprovar</button>
+    <button name="decisao" value="em_analise" class="secundario">Deixar em análise</button>
+    <button name="decisao" value="descartado" class="secundario">Descartar</button>
+  </fieldset>
+</form>
+
+<h2 id="dossies">Dossiê</h2>
+{% if caso.contar('aprovado') %}
+<form method="post" action="{{ url_for('gerar_dossie', **destino) }}" data-ocupado="Gerando, pode levar um minuto…">
+  <p>O PDF inclui só {{ caso.contar('aprovado') }} de {{ caso.itens | length }} indícios, os aprovados. O programa abre a página de cada contrato para incluir uma imagem dela.</p>
+  <button>Gerar dossiê em PDF</button>
+</form>
+{% else %}<p>Aprove ao menos um indício para gerar o dossiê.</p>{% endif %}
+
+{% for dossie in caso.dossies %}
+<section class="dossie">
+  <h3><a href="{{ url_for('baixar_dossie', dossie_id=dossie.id) }}" target="_blank">Dossiê {{ dossie.id }}</a></h3>
+  <p>Gerado em {{ dossie.criado_em | momento }}.{% if dossie.envio %} Enviado em {{ dossie.envio.enviado_em | dia }}{% if dossie.envio.protocolo %}, protocolo {{ dossie.envio.protocolo }}{% endif %}.{% if dossie.envio.respondido_em %} Respondido em {{ dossie.envio.respondido_em | dia }}.{% endif %}{% else %} Ainda não enviado.{% endif %}</p>
+  <details{% if not dossie.envio %} open{% endif %}>
+    <summary>Registrar envio e resposta</summary>
+    <p>O envio é seu, pelo site do órgão. Anote aqui para acompanhar.{% if caso.prefeitura.uf == 'RS' %} No <a href="https://tcers.tc.br/" target="_blank" rel="noopener noreferrer">TCE-RS</a>, é pela Ouvidoria. Quem se identifica pode acompanhar o andamento e recebe resposta; quem envia de forma anônima, não.{% endif %}</p>
+    <form method="post" action="{{ url_for('registrar_envio', dossie_id=dossie.id) }}" class="envio">
+      {% set e = dossie.envio %}
+      <label>Órgão <input name="orgao" required value="{{ e.orgao if e else tribunal }}"></label>
+      <label>Data do envio <input type="date" name="enviado_em" required max="{{ hoje }}" value="{{ e.enviado_em if e else '' }}"></label>
+      <label>Protocolo <input name="protocolo" value="{{ (e.protocolo if e else none) or '' }}"></label>
+      <label>Data da resposta <input type="date" name="respondido_em" max="{{ hoje }}" value="{{ (e.respondido_em if e else none) or '' }}"></label>
+      <label class="largo">Resposta <textarea name="resposta" rows="3">{{ (e.resposta if e else none) or '' }}</textarea></label>
+      <button>Salvar</button>
+    </form>
+  </details>
+</section>
+{% endfor %}
+{% endblock %}

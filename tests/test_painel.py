@@ -1,0 +1,117 @@
+import re
+
+import pytest
+from conftest import contrato, sancao
+from sqlalchemy.orm import Session
+
+from fiscaliza import casos, dossie, painel
+from fiscaliza.formatos import campos, documento, reais
+
+ORIGEM = {"Origin": "http://localhost"}
+
+
+class Navegador:
+    """Fica no lugar do Chromium. O "PDF" é o HTML do dossiê."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    @property
+    def chromium(self):
+        return self
+
+    def launch(self):
+        return self
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def cliente(cruzamento, tmp_path, monkeypatch):
+    cruzamento.coletar_sancoes(sancao("77"))
+    cruzamento.cruzar(contrato("1"), contrato("2", numero="0002/2026"))
+    monkeypatch.setattr(dossie, "sync_playwright", Navegador)
+    monkeypatch.setattr(dossie, "fotografar", lambda navegador, urls: {u: {"imagem": None} for u in urls})
+    monkeypatch.setattr(dossie, "_pdf", lambda navegador, html: html.encode())
+    cliente = painel.criar(cruzamento.motor, tmp_path).test_client()
+    cliente.caso = re.search(r'href="(/caso/[^"]+)"', cliente.get("/").text)[1]
+    cliente.indicios = re.findall(r'name="indicio" value="(\d+)"', cliente.get(cliente.caso).text)
+    return cliente
+
+
+def enviar(cliente, rota, **dados):
+    return cliente.post(rota, data=dados, headers=ORIGEM, follow_redirects=True)
+
+
+def revisar(cliente, *indicios, decisao="aprovado", motivo="Conferi as fontes"):
+    return enviar(cliente, cliente.caso + "/revisao", indicio=list(indicios), decisao=decisao, motivo=motivo)
+
+
+def test_caso_mostra_soma_e_links_das_fontes(cliente):
+    texto = cliente.get(cliente.caso).text
+    assert "2 contratos, R$ 20,00 somados" in texto
+    assert 'href="https://exemplo.invalid/contrato/1"' in texto
+    assert 'href="https://portaldatransparencia.gov.br/sancoes/consulta/77"' in texto
+
+
+def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):
+    rota = cliente.caso + "/dossie"
+    assert "Aprove ao menos um" in enviar(cliente, rota).text
+    revisar(cliente, cliente.indicios[0])
+    revisar(cliente, cliente.indicios[1], decisao="descartado")
+    assert "Dossiê gerado" in enviar(cliente, rota).text
+    pdf = cliente.get("/dossie/1.pdf").text
+    assert "0001/2026" in pdf and "0002/2026" not in pdf
+    assert "R$ 10,00" in pdf and "https://portaldatransparencia.gov.br/sancoes/consulta/77" in pdf
+    assert "não afirma que houve irregularidade" in pdf
+    assert cruzamento.sql.execute("SELECT count(*) FROM dossie_indicio").fetchone() == (1,)
+
+
+def test_revisao_exige_motivo_e_vale_a_mais_recente(cliente):
+    assert "Escreva o que você conferiu" in revisar(cliente, cliente.indicios[0], motivo=" ").text
+    revisar(cliente, cliente.indicios[0])
+    revisar(cliente, cliente.indicios[0], decisao="descartado")
+    assert "Aprove ao menos um indício para gerar" in cliente.get(cliente.caso).text
+    assert revisar(cliente, "999").status_code == 400
+
+
+def test_registro_de_envio_e_resposta(cliente, cruzamento):
+    revisar(cliente, *cliente.indicios)
+    enviar(cliente, cliente.caso + "/dossie")
+
+    def registrar(**outros):
+        campos = {"orgao": "TCE", "enviado_em": "2026-12-20", "protocolo": "123"} | outros
+        return enviar(cliente, "/dossie/1/envio", **campos).text
+
+    assert "protocolo 123" in registrar()
+    assert "não pode ser anterior" in registrar(respondido_em="2026-12-19")
+    assert "Respondido em 22/12/2026" in registrar(respondido_em="2026-12-22", resposta="Arquivado")
+    assert cruzamento.sql.execute("SELECT resposta FROM envio").fetchall() == [("Arquivado",)]
+
+
+def test_outro_site_nao_le_nem_altera_o_painel(cliente):
+    assert cliente.get("/", headers={"Host": "outro-site.example"}).status_code == 400
+    dados = {"indicio": cliente.indicios, "decisao": "aprovado", "motivo": "x"}
+    for origem in ({}, {"Origin": "https://outro-site.example"}):
+        assert cliente.post(cliente.caso + "/revisao", data=dados, headers=origem).status_code == 403
+
+
+def test_pagina_de_pessoa_fisica_nao_e_fotografada(cruzamento):
+    pessoa = {"CPF OU CNPJ DO SANCIONADO": "12345678909", "NOME DO SANCIONADO": "PADARIA SAO JOSE LTDA"}
+    cruzamento.coletar_sancoes(sancao(**pessoa))
+    cruzamento.cruzar(contrato(documento="12345678909"))
+    with Session(cruzamento.motor) as sessao:
+        (caso,) = casos.listar(sessao)
+        assert dossie._paginas(caso) == []
+
+
+def test_formatos():
+    assert reais(1610000) == "R$ 16.100,00"
+    assert reais(0) == reais(None) == "não informado"
+    assert documento("12345678000195") == "12.345.678/0001-95"
+    assert documento("***.456.789-**") == "***.456.789-**"
+    assert campos({"a": {"b": "1", "c": ""}, "d": [["x", "y"], "z"]}) == [("a / b", "1"), ("d", "x; y\nz")]

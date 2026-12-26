@@ -21,6 +21,7 @@ from fiscaliza.modelos import (
     RegistroBruto,
     ServidorMes,
 )
+from fiscaliza.painel import criar as criar_painel
 
 
 def _mes(valor: str) -> str:
@@ -51,6 +52,9 @@ def main(argumentos: list[str] | None = None) -> int:
     )
     comandos.add_parser("sancoes", help="baixa as listas nacionais de empresas e pessoas punidas")
     comandos.add_parser("cruzar", help="executa as regras e mostra os indícios a verificar")
+    painel = comandos.add_parser("painel", help="abre o painel local para revisar os casos")
+    painel.add_argument("--endereco", default="127.0.0.1", help="o padrão só aceita acesso deste computador")
+    painel.add_argument("--porta", type=int, default=8000)
     comandos.add_parser("resumo", help="mostra o que há no banco")
     opcoes = parser.parse_args(argumentos)
 
@@ -62,6 +66,9 @@ def main(argumentos: list[str] | None = None) -> int:
             return _sancoes(banco, opcoes.dados / "originais")
         if opcoes.comando == "cruzar":
             return _cruzar(banco)
+        if opcoes.comando == "painel":
+            criar_painel(banco, opcoes.dados.resolve()).run(opcoes.endereco, opcoes.porta)
+            return 0
         prefeituras = cadastro.carregar(opcoes.cadastro)
         if opcoes.prefeitura not in prefeituras:
             parser.error(f"prefeitura não cadastrada; opções: {', '.join(prefeituras)}")

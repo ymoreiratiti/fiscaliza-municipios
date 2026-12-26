@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block titulo %}Casos{% endblock %}
+{% block corpo %}
+<h1>Casos</h1>
+{% if casos %}
+<div class="rolagem"><table>
+  <thead><tr><th>Fornecedor</th><th>Prefeitura</th><th>Regra</th><th class="numero">Contratos</th><th class="numero">Valor somado</th><th>Situação</th></tr></thead>
+  <tbody>
+  {% for caso in casos %}
+    <tr>
+      <td><a href="{{ url_for('caso', regra=caso.regra.codigo, ibge=caso.prefeitura.ibge, pessoa_id=caso.pessoa.id) }}">{{ caso.pessoa.nome }}</a><br><small>{{ caso.pessoa.documento | documento }}</small></td>
+      <td>{{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}</td>
+      <td>{{ caso.regra.titulo }}</td>
+      <td class="numero">{{ caso.contratos | length }}</td>
+      <td class="numero">{{ caso.valor_centavos | reais }}</td>
+      <td>
+        {% set envio = (caso.dossies | selectattr('envio') | list | first).envio if caso.dossies | selectattr('envio') | list else none %}
+        {% if envio %}Enviado em {{ envio.enviado_em | dia }}{% if envio.respondido_em %}, respondido{% endif %}
+        {% elif caso.dossies %}Dossiê pronto
+        {% else %}{% for codigo, nome in situacoes.items() if caso.contar(codigo) %}{{ nome }}: {{ caso.contar(codigo) }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% elif regras %}<p>As regras rodaram e não apontaram nenhum caso.</p>
+{% else %}<p>As regras ainda não rodaram. Use os comandos <code>coletar</code>, <code>sancoes</code> e <code>cruzar</code>.</p>
+{% endif %}
+
+<h2>O que foi verificado</h2>
+<p>{{ contratos }} contratos no banco.</p>
+<ul>
+{% for regra, execucao in regras %}
+  <li>{{ regra.titulo }}: rodou em {{ execucao.fim | momento }}; indícios: {{ execucao.achados }}, contratos sem dados para avaliar: {{ execucao.nao_avaliados }}.</li>
+{% endfor %}
+{% for coleta in coletas %}
+  <li>{{ coleta.nome or "Lista nacional" }}, {{ coleta.conjunto }} de {{ coleta.periodo | dia if coleta.periodo | length == 10 else coleta.periodo }}: última coleta em {{ coleta.fim | momento }}.</li>
+{% endfor %}
+</ul>
+{% endblock %}

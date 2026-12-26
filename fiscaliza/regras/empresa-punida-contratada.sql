@@ -1,6 +1,6 @@
--- titulo: Contrato com fornecedor punido
+-- titulo: Contrato iniciado enquanto o fornecedor estava punido
 -- fundamento: Lei 14.133/2021, art. 14, III, e art. 156, §§ 4º e 5º; Lei 8.666/1993, art. 87, III e IV
--- ressalva: A data usada é o início da vigência do contrato, não a da licitação. A sanção pode ter sido suspensa ou revista, e o alcance dela depende da lei aplicada. Confira nas duas fontes antes de concluir.
+-- ressalva: A data usada é o início da vigência do contrato, não a da licitação. A sanção pode ter sido suspensa ou revista, e o alcance dela depende da lei aplicada: a suspensão da Lei 8.666 dada por outro órgão vale em todo o país para o STJ (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.
 
 -- Alcance de cada sanção que impede contratar. Multa e outras punições do CNEP não impedem.
 --   nacional: inidoneidade, ou sanção registrada como válida em todas as esferas

@@ -7,3 +7,8 @@ services:
     volumes:
       - ./dados:/app/dados
       - ./prefeituras.toml:/app/prefeituras.toml:ro
+  painel:
+    extends: app
+    command: painel --endereco 0.0.0.0
+    ports:
+      - 127.0.0.1:8000:8000 # só este computador acessa
