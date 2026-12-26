@@ -37,3 +37,18 @@ def test_banco_de_versao_mais_nova_nao_e_aberto(tmp_path):
         conexao.execute(text("UPDATE alembic_version SET version_num = '9999'"))
     with pytest.raises(RuntimeError, match="9999"):
         bd.abrir(tmp_path / "t.db")
+
+
+def test_fonte_gravada_pelo_nome_passa_a_usar_o_codigo_do_ibge(tmp_path):
+    bd.abrir(tmp_path / "t.db")
+    with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
+        command.downgrade(bd.configuracao(conexao), "0003")
+        conexao.execute(text("INSERT INTO prefeitura (ibge, nome, uf) VALUES ('4304606', 'Canoas', 'RS')"))
+        conexao.execute(
+            text(
+                "INSERT INTO fonte (codigo, prefeitura_ibge, url_base)"
+                " VALUES ('portal-canoas', '4304606', 'u')"
+            )
+        )
+    with bd.abrir(tmp_path / "t.db").connect() as conexao:
+        assert conexao.scalar(text("SELECT codigo FROM fonte")) == "portal-4304606"

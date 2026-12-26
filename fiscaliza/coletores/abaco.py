@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -26,6 +28,8 @@ from fiscaliza.coletores.registro import LayoutInesperado, Registro
 
 CONJUNTOS = {"contratos": "ano", "servidores": "mes"}
 EXTENSAO = {"contratos": ".zip", "servidores": ".xls"}
+TOTAL = {"contratos": "#vNREGISTROS", "servidores": 'input[id$="vNREGISTROS"]'}
+MESES_ATRAS = 6
 
 COLUNAS = {
     "contratos": ["Número", "Início", "Final", "Credor", "Objeto", "Valor", "Situação"],
@@ -47,9 +51,8 @@ LINHA_LISTA = 'tr[id^="Grid1ContainerRow_"]'
 # --- Coleta -----------------------------------------------------------------
 
 
-def baixar(
-    prefeitura: Prefeitura, conjunto: str, periodo: str, destino: Path, conhecidos: dict[str, dict]
-) -> None:
+@contextmanager
+def _abrir(prefeitura: Prefeitura, conjunto: str) -> Iterator[Page]:
     proxy = os.environ.get("HTTPS_PROXY")
     with sync_playwright() as playwright:
         navegador = playwright.chromium.launch(
@@ -61,23 +64,43 @@ def baixar(
             pagina.set_default_timeout(ESPERA_MS)
             pagina.goto(urljoin(prefeitura.url_base, prefeitura.paginas[conjunto]))
             pagina.wait_for_load_state("networkidle")
-            if conjunto == "servidores":
-                ano, mes = periodo.split("-")
-                _buscar(pagina, {'select[id$="vANOPESQUISA"]': ano, 'select[id$="vMES"]': str(int(mes))})
-                _exportar(pagina, destino)
-                na_tela = _inteiro(pagina.locator('input[id$="vNREGISTROS"]').input_value())
-                na_planilha = sum(1 for _ in _ler_servidores(prefeitura, periodo, destino))
-                if na_tela != na_planilha:
-                    raise LayoutInesperado(
-                        f"O portal mostra {na_tela} servidores, e a planilha tem {na_planilha}"
-                    )
-                return
-            _buscar(pagina, {"#vCONTRATOANOBUSCA": periodo})
-            planilha = destino.with_suffix(".xls")
-            _exportar(pagina, planilha)
-            lista = _percorrer_lista(pagina)
+            yield pagina
         finally:
             navegador.close()
+
+
+def ultimo_periodo(prefeitura: Prefeitura, conjunto: str, hoje: date) -> str:
+    """Período mais recente com dados. O portal aceita um mês ou ano ainda não publicado e mostra zero."""
+    if conjunto == "servidores":
+        meses = [hoje.year * 12 + hoje.month - 1 - i for i in range(MESES_ATRAS)]
+        candidatos = [f"{m // 12}-{m % 12 + 1:02d}" for m in meses]
+    else:
+        candidatos = [str(hoje.year), str(hoje.year - 1)]
+    with _abrir(prefeitura, conjunto) as pagina:
+        for periodo in candidatos:
+            _buscar(pagina, _filtros(conjunto, periodo))
+            if _total(pagina, conjunto):
+                return periodo
+    raise LayoutInesperado(f"O portal não mostra {conjunto} de {candidatos[-1]} a {candidatos[0]}")
+
+
+def baixar(
+    prefeitura: Prefeitura, conjunto: str, periodo: str, destino: Path, conhecidos: dict[str, dict]
+) -> None:
+    with _abrir(prefeitura, conjunto) as pagina:
+        _buscar(pagina, _filtros(conjunto, periodo))
+        if conjunto == "servidores":
+            _exportar(pagina, destino)
+            na_tela = _total(pagina, conjunto)
+            na_planilha = sum(1 for _ in _ler_servidores(prefeitura, periodo, destino))
+            if na_tela != na_planilha:
+                raise LayoutInesperado(
+                    f"O portal mostra {na_tela} servidores, e a planilha tem {na_planilha}"
+                )
+            return
+        planilha = destino.with_suffix(".xls")
+        _exportar(pagina, planilha)
+        lista = _percorrer_lista(pagina)
     with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as pacote:
         pacote.write(planilha, "planilha.xls")
         pacote.writestr("lista.json", json.dumps(lista, ensure_ascii=False))
@@ -96,6 +119,13 @@ def _novos_ou_alterados(lista: list[dict], planilha: bytes, conhecidos: dict[str
         if (antes := conhecidos.get(item["id"])) is None
         or (antes["lista"], antes["objeto"]) != (n.mascarar_cpfs(item), n.mascarar_cpfs(valores[4]))
     ]
+
+
+def _filtros(conjunto: str, periodo: str) -> dict[str, str]:
+    if conjunto == "servidores":
+        ano, mes = periodo.split("-")
+        return {'select[id$="vANOPESQUISA"]': ano, 'select[id$="vMES"]': str(int(mes))}
+    return {"#vCONTRATOANOBUSCA": periodo}
 
 
 def _buscar(pagina: Page, filtros: dict[str, str]) -> None:
@@ -165,15 +195,15 @@ def _percorrer_lista(pagina: Page) -> list[dict]:
                 raise LayoutInesperado(f"Lista de contratos mudou: {valores}")
             contratos[valores[0]] = dict(zip(CAMPOS_LISTA, valores, strict=True))
         time.sleep(PAUSA_S / 2)
-    esperados = _inteiro(pagina.locator("#vNREGISTROS").input_value())
+    esperados = _total(pagina, "contratos")
     if len(contratos) != esperados:
         raise LayoutInesperado(f"O portal mostra {esperados} contratos, e a lista trouxe {len(contratos)}")
     return list(contratos.values())
 
 
-def _inteiro(valor: str) -> int:
-    """Os totais do portal vêm com ponto de milhar."""
-    return int(re.sub(r"\D", "", valor))
+def _total(pagina: Page, conjunto: str) -> int:
+    """O total do portal vem com ponto de milhar."""
+    return int(re.sub(r"\D", "", pagina.locator(TOTAL[conjunto]).input_value()))
 
 
 def _link_contrato(prefeitura: Prefeitura, contrato: dict) -> str:

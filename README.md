@@ -21,11 +21,12 @@ O resultado aparece num painel que só abre no seu computador. Nada é publicado
 Com Docker:
 
 ```sh
-docker compose run --rm app coletar canoas --ano 2026 --mes 2026-10
-docker compose run --rm app sancoes
-docker compose run --rm app cruzar
-docker compose run --rm app resumo
+docker compose run --rm app atualizar 4304606
 ```
+
+`4304606` é o código do IBGE de Canoas. O comando `atualizar` faz tudo na ordem certa: `coletar`, `sancoes`, `cruzar` e
+`resumo`. Sem `--ano` e `--mes`, usa o ano mais recente com contratos e o último mês com folha publicada. Se uma etapa
+falha, ele para e diz qual. Rodar de novo não duplica dados.
 
 Para revisar os casos, abra o painel e acesse <http://localhost:8000>:
 
@@ -33,7 +34,14 @@ Para revisar os casos, abra o painel e acesse <http://localhost:8000>:
 docker compose up painel
 ```
 
-`--ano` traz os contratos numerados naquele ano e `--mes`, a folha de servidores. Use um ou os dois.
+Cada etapa também é um comando separado, útil para trazer outros períodos:
+
+```sh
+docker compose run --rm app coletar 4304606 --ano 2025 --mes 2025-12
+docker compose run --rm app cruzar
+```
+
+Em `coletar`, `--ano` traz os contratos numerados naquele ano e `--mes`, a folha de servidores. Use um ou os dois.
 A folha sai em segundos. A primeira coleta de um ano de contratos leva cerca de 15 a 20 minutos, porque o programa abre a página
 de cada um com uma pausa de um segundo, para não sobrecarregar o portal.
 
@@ -42,7 +50,7 @@ Sem Docker, com Python 3.12 ou mais novo:
 ```sh
 pip install -e ".[dev]"
 playwright install chromium
-python -m fiscaliza coletar canoas --ano 2026
+python -m fiscaliza atualizar 4304606
 pytest
 ```
 
@@ -56,7 +64,7 @@ contém dados pessoais. Os arquivos originais podem trazer CPF inteiro. No banco
 
 ## Rodar toda semana
 
-Repita os comandos `coletar`, `sancoes` e `cruzar`, nessa ordem. O programa baixa a lista atual, compara com o banco e abre só as páginas dos
+Repita o comando `atualizar`. O programa baixa a lista atual, compara com o banco e abre só as páginas dos
 contratos novos ou alterados. A versão anterior fica guardada em `contrato_versao`, e o que saiu do portal
 recebe a data em `contrato.sumiu_em`. A folha do mês é baixada inteira, mas só é regravada se mudou.
 
@@ -114,7 +122,7 @@ Leia o arquivo gerado antes de usar. O Alembic não percebe mudanças em views n
 
 ## Como incluir uma prefeitura
 
-Se o portal for de um provedor já atendido, acrescente uma entrada em `prefeituras.toml`. Os nomes das
+Se o portal for de um provedor já atendido, acrescente uma entrada em `prefeituras.toml`, com o código do IBGE. Os nomes das
 páginas podem variar. Se for de outro provedor, crie um módulo em `fiscaliza/coletores/` com as funções
 descritas em `fiscaliza/coletores/__init__.py`.
 

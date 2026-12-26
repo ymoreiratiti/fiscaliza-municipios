@@ -22,9 +22,7 @@ runuser -u fiscaliza -- .venv/bin/playwright install chromium
 Faça a primeira coleta à mão. A de contratos leva de 15 a 20 minutos:
 
 ```sh
-runuser -u fiscaliza -- .venv/bin/python -m fiscaliza coletar canoas --ano 2026 --mes 2026-10
-runuser -u fiscaliza -- .venv/bin/python -m fiscaliza sancoes
-runuser -u fiscaliza -- .venv/bin/python -m fiscaliza cruzar
+runuser -u fiscaliza -- .venv/bin/python -m fiscaliza atualizar 4304606
 ```
 
 ## Deixar ligado
@@ -35,8 +33,9 @@ systemctl daemon-reload
 systemctl enable --now fiscaliza-painel.service fiscaliza-semanal.timer
 ```
 
-O painel fica sempre ligado, e a coleta roda toda segunda-feira de madrugada. Ela traz os contratos do ano, as listas
-de punidos e roda as regras. A folha de servidores continua manual, porque depende de o mês já estar publicado.
+O painel fica sempre ligado, e a coleta roda toda segunda-feira de madrugada. Ela roda o
+comando `atualizar 4304606`, que traz os contratos do ano, a última folha publicada e as listas de punidos, e depois
+executa as regras. Se uma etapa falhar, ela para ali e tenta tudo de novo na semana seguinte.
 
 Para ver como foi a última coleta: `journalctl -u fiscaliza-semanal -n 50`.
 

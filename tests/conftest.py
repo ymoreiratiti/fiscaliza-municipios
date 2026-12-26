@@ -13,7 +13,7 @@ from fiscaliza.coletores import abaco, cgu
 from fiscaliza.coletores.registro import Registro
 
 PREFEITURA = cadastro.Prefeitura(
-    "teste", "0000000", "São Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/", {"contratos": "c"}
+    "0000000", "São Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/", {"contratos": "c"}
 )
 CNPJ = "12345678000195"
 REGRA = next(r for r in cruzar.carregar() if r.codigo == "empresa-punida-contratada")

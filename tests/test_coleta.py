@@ -16,7 +16,7 @@ from fiscaliza.coletores.registro import LayoutInesperado
 
 SERVIDOR = ["Pessoa Fictícia", "Analista", "Carreira", "Fazenda", 100.1, 200.2, 1.0, 2.0, 150.3, 0.0]
 PREFEITURA = cadastro.Prefeitura(
-    "teste", "0000000", "Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/",
+    "0000000", "Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/",
     {"contratos": "wmcontratos", "servidores": "wmservidores?0"},
 )  # fmt: skip
 
@@ -251,7 +251,7 @@ def test_indicio_so_e_publicavel_aprovado_e_com_fonte(ambiente):
     banco.execute("INSERT INTO evidencia SELECT 1, id FROM registro_bruto")
     assert banco.execute(publicaveis).fetchone()[0] == 1
     fonte = banco.execute("SELECT fonte, url_fonte FROM indicio_fonte").fetchone()
-    assert tuple(fonte) == ("portal-teste", "https://exemplo.invalid/t/wpinfocontrato?001,6")
+    assert tuple(fonte) == ("portal-0000000", "https://exemplo.invalid/t/wpinfocontrato?001,6")
     banco.execute("INSERT INTO revisao VALUES (2, 1, 'd', 'descartado', 'm')")
     assert banco.execute(publicaveis).fetchone()[0] == 0
 
@@ -263,6 +263,6 @@ def test_valores_da_planilha_e_da_tela():
 
 
 def test_cadastro_do_projeto_e_valido():
-    canoas = cadastro.carregar(Path(__file__).parents[1] / "prefeituras.toml")["canoas"]
+    canoas = cadastro.carregar(Path(__file__).parents[1] / "prefeituras.toml")["4304606"]
     assert canoas.provedor == "abaco"
     assert set(canoas.paginas) == set(abaco.CONJUNTOS)

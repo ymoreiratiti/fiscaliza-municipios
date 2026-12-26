@@ -1,8 +1,9 @@
-"""Linha de comando: python -m fiscaliza coletar canoas --ano 2026 --mes 2026-10"""
+"""Linha de comando: python -m fiscaliza coletar 4304606 --ano 2026 --mes 2026-10"""
 
 import argparse
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import Engine, case, func, select
@@ -42,7 +43,7 @@ def main(argumentos: list[str] | None = None) -> int:
     parser.add_argument("--cadastro", type=Path, default=Path("prefeituras.toml"))
     comandos = parser.add_subparsers(dest="comando", required=True)
     coletar = comandos.add_parser("coletar", help="baixa os dados do portal e grava no banco")
-    coletar.add_argument("prefeitura")
+    coletar.add_argument("prefeitura", metavar="ibge", help="código do IBGE da prefeitura, com 7 dígitos")
     coletar.add_argument("--ano", type=_ano, help="contratos do ano, em AAAA")
     coletar.add_argument("--mes", type=_mes, help="folha de servidores do mês, em AAAA-MM")
     coletar.add_argument(
@@ -50,6 +51,12 @@ def main(argumentos: list[str] | None = None) -> int:
         action="store_true",
         help="abre de novo a página de todos os contratos, mesmo sem mudança",
     )
+    atualizar = comandos.add_parser(
+        "atualizar", help="faz tudo em ordem: coletar, sancoes, cruzar e resumo; para na primeira falha"
+    )
+    atualizar.add_argument("prefeitura", metavar="ibge", help="código do IBGE da prefeitura, com 7 dígitos")
+    atualizar.add_argument("--ano", type=_ano, help="o padrão é o ano mais recente com contratos no portal")
+    atualizar.add_argument("--mes", type=_mes, help="o padrão é o último mês com folha publicada")
     comandos.add_parser("sancoes", help="baixa as listas nacionais de empresas e pessoas punidas")
     comandos.add_parser("cruzar", help="executa as regras e mostra os indícios a verificar")
     painel = comandos.add_parser("painel", help="abre o painel local para revisar os casos")
@@ -71,7 +78,10 @@ def main(argumentos: list[str] | None = None) -> int:
             return 0
         prefeituras = cadastro.carregar(opcoes.cadastro)
         if opcoes.prefeitura not in prefeituras:
-            parser.error(f"prefeitura não cadastrada; opções: {', '.join(prefeituras)}")
+            opcoes_validas = ", ".join(f"{p.ibge} ({p.nome}/{p.uf})" for p in prefeituras.values())
+            parser.error(f"use o código do IBGE de uma prefeitura cadastrada: {opcoes_validas}")
+        if opcoes.comando == "atualizar":
+            return _atualizar(banco, prefeituras[opcoes.prefeitura], opcoes)
         return _coletar(parser, banco, prefeituras[opcoes.prefeitura], opcoes)
     finally:
         banco.dispose()
@@ -89,13 +99,7 @@ def _coletar(parser, banco, prefeitura, opcoes) -> int:
     falhas = 0
     for conjunto, periodo in conjuntos:
         try:
-            r = carga.coletar(
-                banco, prefeitura, conjunto, periodo, opcoes.dados / "originais", opcoes.completo
-            )
-            print(
-                f"{prefeitura.nome}, {conjunto} {periodo}: {r.total} registros,"
-                f" {r.novos} novos, {r.alterados} alterados, {r.sumidos} sumidos"
-            )
+            _coletar_conjunto(banco, prefeitura, conjunto, periodo, opcoes.dados, opcoes.completo)
         except Exception as erro:
             falhas += 1
             print(
@@ -103,6 +107,50 @@ def _coletar(parser, banco, prefeitura, opcoes) -> int:
                 file=sys.stderr,
             )
     return 1 if falhas else 0
+
+
+def _coletar_conjunto(banco, prefeitura, conjunto, periodo, dados: Path, completo=False) -> int:
+    r = carga.coletar(banco, prefeitura, conjunto, periodo, dados / "originais", completo)
+    print(
+        f"{prefeitura.nome}, {conjunto} {periodo}: {r.total} registros,"
+        f" {r.novos} novos, {r.alterados} alterados, {r.sumidos} sumidos"
+    )
+    return 0
+
+
+def _atualizar(banco: Engine, prefeitura: Prefeitura, opcoes) -> int:
+    coletor = COLETORES[prefeitura.provedor]
+    escolhidos = {"ano": opcoes.ano, "mes": opcoes.mes}
+
+    def coletar(conjunto: str, tipo: str) -> int:
+        periodo = escolhidos[tipo] or coletor.ultimo_periodo(prefeitura, conjunto, date.today())
+        return _coletar_conjunto(banco, prefeitura, conjunto, periodo, opcoes.dados)
+
+    etapas = [
+        (f"coletar {conjunto}", lambda conjunto=conjunto, tipo=tipo: coletar(conjunto, tipo))
+        for conjunto, tipo in coletor.CONJUNTOS.items()
+        if conjunto in prefeitura.paginas
+    ]
+    etapas += [
+        ("sancoes", lambda: _sancoes(banco, opcoes.dados / "originais")),
+        ("cruzar", lambda: _cruzar(banco)),
+        ("resumo", lambda: _resumo(banco)),
+    ]
+    for numero, (nome, executar) in enumerate(etapas, start=1):
+        print(f"\n[{numero}/{len(etapas)}] {nome}", flush=True)
+        try:
+            falhou = executar() != 0
+        except Exception as erro:
+            falhou = True
+            print(f"{type(erro).__name__}: {erro}", file=sys.stderr)
+        if falhou:
+            print(
+                f"Parou na etapa {numero} de {len(etapas)}: {nome}. As seguintes não rodaram."
+                " Pode repetir o comando, porque ele não duplica dados.",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
 
 
 def _sancoes(banco: Engine, pasta: Path) -> int:

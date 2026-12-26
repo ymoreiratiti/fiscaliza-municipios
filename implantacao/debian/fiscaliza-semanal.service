@@ -7,5 +7,5 @@ After=network-online.target
 Type=oneshot
 User=fiscaliza
 WorkingDirectory=/opt/fiscaliza
-ExecStart=/bin/sh implantacao/debian/semanal.sh
+ExecStart=/opt/fiscaliza/.venv/bin/python -m fiscaliza atualizar 4304606
 TimeoutStartSec=2h

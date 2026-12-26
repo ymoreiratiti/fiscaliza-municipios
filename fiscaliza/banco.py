@@ -79,7 +79,7 @@ def registrar_fonte(sessao: Session, prefeitura: Prefeitura) -> Fonte:
     sessao.merge(
         PrefeituraNoBanco(ibge=prefeitura.ibge, nome=prefeitura.nome, uf=prefeitura.uf, cnpj=prefeitura.cnpj)
     )
-    codigo = f"portal-{prefeitura.codigo}"
+    codigo = f"portal-{prefeitura.ibge}"
     fonte = sessao.scalar(select(Fonte).where(Fonte.codigo == codigo))
     if fonte is None:
         fonte = Fonte(codigo=codigo, prefeitura_ibge=prefeitura.ibge)
