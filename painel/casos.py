@@ -15,6 +15,7 @@ from fiscaliza.modelos import (
     Evidencia,
     Execucao,
     Indicio,
+    Licitacao,
     Pessoa,
     Prefeitura,
     RegistroBruto,
@@ -36,6 +37,7 @@ class ItemDoCaso:
     indicio: Indicio
     revisao: Revisao | None
     contratos: list[Contrato]
+    licitacoes: list[Licitacao]
     sancoes: list[Sancao]
     empresas: list[Empresa]
     fontes: list[tuple[RegistroBruto, ArquivoOrigem]]
@@ -63,9 +65,9 @@ class Caso:
     def fornecedores(self) -> list[Pessoa]:
         """A pessoa do caso e, quando a regra compara fornecedores, os outros. Filiais não se repetem."""
         pessoas = {_empresa(self.pessoa): self.pessoa}
-        for contrato in self.contratos:
-            if contrato.fornecedor:
-                pessoas.setdefault(_empresa(contrato.fornecedor), contrato.fornecedor)
+        contratados = [contrato.fornecedor for contrato in self.contratos if contrato.fornecedor]
+        for pessoa in [*contratados, *(empresa.pessoa for empresa in self.empresas)]:
+            pessoas.setdefault(_empresa(pessoa), pessoa)
         return list(pessoas.values())
 
     @property
@@ -89,8 +91,8 @@ class Caso:
 
     @property
     def relevancia(self) -> Nota:
-        contratos = {c.id: c.valor_centavos or 0 for item in self._validos for c in item.contratos}
-        return relevancia(sum(contratos.values()), self.regra.gravidade, self.outras_regras)
+        o_que = "valor do que venceram" if self.licitacoes else "valor dos contratos"
+        return relevancia(_somar(self._validos), self.regra.gravidade, self.outras_regras, o_que)
 
     @property
     def ordem(self) -> tuple:
@@ -102,6 +104,11 @@ class Caso:
         """Sem repetição: um contrato pode ter mais de um indício."""
         contratos = {c.id: c for item in self.itens for c in item.contratos}
         return sorted(contratos.values(), key=lambda c: c.numero)
+
+    @property
+    def licitacoes(self) -> list[Licitacao]:
+        licitacoes = {x.id: x for item in self.itens for x in item.licitacoes}
+        return sorted(licitacoes.values(), key=lambda x: x.chave_fonte)
 
     @property
     def sancoes(self) -> list[Sancao]:
@@ -135,7 +142,7 @@ class Caso:
 
     @property
     def valor_centavos(self) -> int:
-        return sum(c.valor_centavos or 0 for c in self.contratos)
+        return _somar(self.itens)
 
     def contar(self, situacao: str) -> int:
         return sum(item.situacao == situacao for item in self.itens)
@@ -143,6 +150,16 @@ class Caso:
     def so_aprovados(self) -> "Caso":
         itens = [item for item in self.itens if item.situacao == "aprovado"]
         return Caso(self.regra, self.prefeitura, self.pessoa, itens, self.dossies, self.outras_regras)
+
+
+def _somar(itens: list[ItemDoCaso]) -> int:
+    """Um contrato pode estar em mais de um indício e conta uma vez.
+
+    Na regra de licitações, vale o que o par venceu, tenha ou não virado contrato.
+    """
+    contratos = {c.id: c.valor_centavos or 0 for item in itens if not item.licitacoes for c in item.contratos}
+    vencido = sum(item.indicio.valor_centavos or 0 for item in itens if item.licitacoes)
+    return sum(contratos.values()) + vencido
 
 
 def _empresa(pessoa: Pessoa) -> str | int:
@@ -209,6 +226,9 @@ def _itens(sessao: Session, indicios: list[Indicio]) -> dict[int, ItemDoCaso]:
     contratos = por_indicio(
         select(de, Contrato).join(Contrato, Contrato.registro_id == Evidencia.registro_id)
     )
+    licitacoes = por_indicio(
+        select(de, Licitacao).join(Licitacao, Licitacao.registro_id == Evidencia.registro_id)
+    )
     sancoes = por_indicio(select(de, Sancao).join(Sancao, Sancao.registro_id == Evidencia.registro_id))
     empresas = por_indicio(select(de, Empresa).join(Empresa, Empresa.registro_id == Evidencia.registro_id))
     fontes = por_indicio(
@@ -223,6 +243,14 @@ def _itens(sessao: Session, indicios: list[Indicio]) -> dict[int, ItemDoCaso]:
         for revisao in sessao.scalars(select(Revisao).where(Revisao.indicio_id.in_(ids)).order_by(Revisao.id))
     }
     return {
-        i.id: ItemDoCaso(i, revisoes.get(i.id), contratos[i.id], sancoes[i.id], empresas[i.id], fontes[i.id])
+        i.id: ItemDoCaso(
+            i,
+            revisoes.get(i.id),
+            contratos[i.id],
+            licitacoes[i.id],
+            sancoes[i.id],
+            empresas[i.id],
+            fontes[i.id],
+        )
         for i in indicios
     }

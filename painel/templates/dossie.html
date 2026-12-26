@@ -32,7 +32,12 @@
 <p>Ao {{ tribunal }}<br>Município: {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}{% if caso.prefeitura.cnpj %}, CNPJ {{ caso.prefeitura.cnpj | documento }}{% endif %}<br>Data: {{ criado_em | momento }}</p>
 
 <h2>Resumo</h2>
-<p>{{ caso.regra.titulo }}: a prefeitura tem {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }} com {% for p in caso.fornecedores %}{{ p.nome }} ({{ "CNPJ" if p.tipo == "PJ" else "documento" }} {{ p.documento | documento }}){{ " e " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %} que {{ "merece" if caso.contratos | length == 1 else "merecem" }} verificação, no valor somado de {{ caso.valor_centavos | reais }}. Este documento reúne dados públicos e aponta indícios. Ele não afirma que houve irregularidade.</p>
+{% macro nomes() %}{% for p in caso.fornecedores %}{{ p.nome }} ({{ "CNPJ" if p.tipo == "PJ" else "documento" }} {{ p.documento | documento }}){{ " e " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %}{% endmacro %}
+{% if caso.licitacoes %}
+<p>{{ caso.regra.titulo }}: {{ nomes() }} participaram de {{ caso.licitacoes | length }} {{ "licitação" if caso.licitacoes | length == 1 else "licitações" }} da prefeitura que {{ "merece" if caso.licitacoes | length == 1 else "merecem" }} verificação. {% if caso.valor_centavos %}O valor do que venceram soma {{ caso.valor_centavos | reais }}.{% endif %} Este documento reúne dados públicos e aponta indícios. Ele não afirma que houve irregularidade.</p>
+{% else %}
+<p>{{ caso.regra.titulo }}: a prefeitura tem {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }} com {{ nomes() }} que {{ "merece" if caso.contratos | length == 1 else "merecem" }} verificação, no valor somado de {{ caso.valor_centavos | reais }}. Este documento reúne dados públicos e aponta indícios. Ele não afirma que houve irregularidade.</p>
+{% endif %}
 
 {% if caso.empresas %}
 <h2>O que foi encontrado</h2>
@@ -41,6 +46,19 @@
 </ul>
 {% endif %}
 
+{% if caso.licitacoes %}
+<h2>Licitações</h2>
+<table>
+  <thead><tr><th>Licitação</th><th>Objeto</th><th>Data</th><th class="numero">Participantes</th></tr></thead>
+  <tbody>
+  {% for l in caso.licitacoes %}
+  <tr><td><a href="{{ l.registro.url_fonte }}">{{ l.modalidade }} {{ l.numero }}</a></td><td>{{ l.objeto or "não informado" }}</td><td class="data">{{ l.data | dia }}</td><td class="numero">{{ l.registro.dados_json.participantes | length }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if caso.contratos %}
 <h2>Contratos</h2>
 <table>
   <thead><tr><th>Contrato</th>{% if caso.fornecedores | length > 1 %}<th>Fornecedor</th>{% endif %}<th>Objeto</th><th>Início</th><th>Fim</th><th class="numero">Valor</th></tr></thead>
@@ -50,6 +68,7 @@
   {% endfor %}
   </tbody>
 </table>
+{% endif %}
 
 {% if caso.sancoes %}
 <h2>Punições registradas</h2>
@@ -89,7 +108,7 @@
 <p>Este documento aponta indícios a verificar, não acusa nem conclui que houve irregularidade. Foi montado com um programa independente, sem vínculo com órgãos públicos, a partir de dados que podem ter erros ou atrasos na origem.</p>
 
 <h2>Pedido</h2>
-<p>Peço que o tribunal verifique se as contratações acima respeitaram a legislação e adote as providências que considerar cabíveis.</p>
+<p>Peço que o tribunal verifique se as {{ "licitações" if caso.licitacoes else "contratações" }} acima respeitaram a legislação e adote as providências que considerar cabíveis.</p>
 
 <h2>Origem dos dados</h2>
 <p>Os dados vieram das páginas públicas indicadas em cada link. O código SHA-256 identifica o arquivo guardado, para comprovar que ele não mudou desde a coleta.{% if caso.empresas %} Da base da Receita, que é nacional, foi guardado só o cadastro dos fornecedores consultados.{% endif %}</p>

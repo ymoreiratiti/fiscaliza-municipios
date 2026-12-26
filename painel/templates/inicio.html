@@ -5,7 +5,7 @@
 {% if casos %}
 <p>No topo ficam os casos altos nas duas notas, de 0 a 100. <strong>Confiança</strong> é o quanto os dados sustentam o indício. <strong>Relevância</strong> é o quanto vale investigar primeiro, pelo valor, pela gravidade e por outras regras que apontam o mesmo fornecedor. As notas só ordenam a fila: não são a chance de haver irregularidade.</p>
 <div class="rolagem"><table>
-  <thead><tr><th>Fornecedor</th><th>Prefeitura</th><th>Regra</th><th class="numero">Confiança</th><th class="numero">Relevância</th><th class="numero">Contratos</th><th class="numero">Valor somado</th><th>Situação</th></tr></thead>
+  <thead><tr><th>Fornecedor</th><th>Prefeitura</th><th>Regra</th><th class="numero">Confiança</th><th class="numero">Relevância</th><th class="numero">Contratos ou licitações</th><th class="numero">Valor somado</th><th>Situação</th></tr></thead>
   <tbody>
   {% for caso in casos %}
     <tr>
@@ -14,7 +14,7 @@
       <td>{{ caso.regra.titulo }}</td>
       <td class="numero">{{ caso.confianca.valor }}<br><small>{{ caso.confianca.faixa }}</small></td>
       <td class="numero">{{ caso.relevancia.valor }}<br><small>{{ caso.relevancia.faixa }}</small></td>
-      <td class="numero">{{ caso.contratos | length }}</td>
+      <td class="numero">{{ caso.licitacoes | length or caso.contratos | length }}</td>
       <td class="numero">{{ caso.valor_centavos | reais }}</td>
       <td>
         {% set envio = (caso.dossies | selectattr('envio') | list | first).envio if caso.dossies | selectattr('envio') | list else none %}

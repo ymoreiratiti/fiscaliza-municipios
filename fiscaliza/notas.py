@@ -42,11 +42,13 @@ class Nota:
         return "alta" if self.valor >= 70 else "média" if self.valor >= 40 else "baixa"
 
 
-def relevancia(valor_centavos: int | None, gravidade: int, outras_regras: int) -> Nota:
+def relevancia(
+    valor_centavos: int | None, gravidade: int, outras_regras: int, o_que: str = "valor dos contratos"
+) -> Nota:
     """`outras_regras` é o número de regras diferentes que também apontam algum fornecedor do caso."""
     parcelas = [(gravidade, "gravidade do que a regra aponta")]
     pontos = next((p for minimo, p in FAIXAS_DE_VALOR if (valor_centavos or 0) >= minimo), 0)
-    parcelas.append((pontos, f"valor dos contratos: {reais(valor_centavos)}"))
+    parcelas.append((pontos, f"{o_que}: {reais(valor_centavos)}"))
     if outras_regras:
         extra = min(outras_regras * POR_OUTRA_REGRA, MAXIMO_POR_OUTRAS_REGRAS)
         quais = (

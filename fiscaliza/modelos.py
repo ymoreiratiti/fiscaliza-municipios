@@ -254,20 +254,41 @@ class SancaoVersao(Base):
 
 
 class Licitacao(Base):
+    """Também guarda dispensa, inexigibilidade e credenciamento. `modalidade` diz qual é."""
+
     __tablename__ = "licitacao"
-    __table_args__ = (UniqueConstraint("fonte_id", "prefeitura_ibge", "numero"),)
+    __table_args__ = (UniqueConstraint("fonte_id", "chave_fonte"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     prefeitura_ibge: Mapped[str] = _ref("prefeitura.ibge")
     fonte_id: Mapped[int] = _ref("fonte.id")
+    chave_fonte: Mapped[str]
     numero: Mapped[str]
     modalidade: Mapped[str | None]
+    competitiva: Mapped[int | None]  # 1 se os participantes disputam entre si; nulo se não se sabe
     amparo: Mapped[str | None]
     objeto: Mapped[str | None]
     ramo: Mapped[str | None]
     data: Mapped[str | None]
     valor_centavos: Mapped[int | None]
-    registro_id: Mapped[int | None] = _ref("registro_bruto.id")
+    ultima_coleta_id: Mapped[int] = _ref("coleta.id")
+    sumiu_em: Mapped[str | None]
+    registro_id: Mapped[int] = _ref("registro_bruto.id")
+
+    registro: Mapped[RegistroBruto] = relationship()
+    versoes: Mapped[list["LicitacaoVersao"]] = relationship()
+
+
+class LicitacaoVersao(Base):
+    """Uma linha por mudança na licitação ou nos participantes; o conteúdo está em registro_bruto."""
+
+    __tablename__ = "licitacao_versao"
+
+    licitacao_id: Mapped[int] = _ref("licitacao.id", primary_key=True)
+    registro_id: Mapped[int] = _ref("registro_bruto.id", primary_key=True)
+    coleta_id: Mapped[int] = _ref("coleta.id")
+
+    registro: Mapped[RegistroBruto] = relationship()
 
 
 class Participante(Base):
@@ -275,7 +296,20 @@ class Participante(Base):
 
     licitacao_id: Mapped[int] = _ref("licitacao.id", primary_key=True)
     pessoa_id: Mapped[int] = _ref("pessoa.id", primary_key=True)
-    venceu: Mapped[int | None]
+    venceu: Mapped[int | None]  # algum lote ou a licitação inteira
+    habilitacao: Mapped[str | None]
+
+
+class Proposta(Base):
+    """O que cada participante disputou. Em pregão, a fonte pode trazer só as propostas vencedoras."""
+
+    __tablename__ = "proposta"
+
+    licitacao_id: Mapped[int] = _ref("licitacao.id", primary_key=True)
+    pessoa_id: Mapped[int] = _ref("pessoa.id", primary_key=True)
+    lote: Mapped[str] = mapped_column(primary_key=True)  # lote, item ou "global"
+    valor_centavos: Mapped[int | None]
+    venceu: Mapped[int]
 
 
 class Contrato(Base):
@@ -303,6 +337,7 @@ class Contrato(Base):
     registro_id: Mapped[int] = _ref("registro_bruto.id")
 
     fornecedor: Mapped[Pessoa | None] = relationship()
+    licitacao: Mapped[Licitacao | None] = relationship()
     registro: Mapped[RegistroBruto] = relationship()
     versoes: Mapped[list["ContratoVersao"]] = relationship()
 

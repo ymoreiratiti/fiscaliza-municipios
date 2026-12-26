@@ -38,6 +38,16 @@ Mudanças em `dags/` valem em um minuto. As outras pedem `docker compose up -d -
 Todos os conectores passam pelos mesmos testes, com a mesma cidade inventada, e precisam entregar os mesmos dados. É o que
 garante que um conector novo não quebre os outros.
 
+## Incluir um tribunal de contas
+
+Hoje só o TCE-RS tem conector de licitações. Para outro:
+
+1. Crie um módulo em `fiscaliza/coletores/` que devolva os mesmos campos de `licitacon.py`.
+2. Crie uma função como `licitacoes_tce_rs` em `fiscaliza/licitacoes.py`, com a mesma saída `licitacoes_<ibge>`.
+3. Crie um site simulado em `tests/portais/` e repita os testes de `tests/test_licitacon.py`.
+
+O PNCP não substitui o tribunal: a API pública dele traz os vencedores de cada item, e não os outros participantes.
+
 ## Mudar uma tabela
 
 1. Altere a classe em `fiscaliza/modelos.py`.

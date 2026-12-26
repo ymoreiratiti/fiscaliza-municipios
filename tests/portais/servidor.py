@@ -5,11 +5,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Portal:
+    cabecalhos: dict[str, str] = {}
+
     def __enter__(self):
         portal = self
 
         class Pedido(BaseHTTPRequestHandler):
             def do_GET(self):
+                self._atender("")
+
+            def do_HEAD(self):
                 self._atender("")
 
             def do_POST(self):
@@ -20,8 +25,11 @@ class Portal:
                 self.send_response(status)
                 self.send_header("Content-Type", tipo)
                 self.send_header("Content-Length", str(len(conteudo)))
+                for nome, valor in portal.cabecalhos.items():
+                    self.send_header(nome, valor)
                 self.end_headers()
-                self.wfile.write(conteudo)
+                if self.command != "HEAD":
+                    self.wfile.write(conteudo)
 
             def log_message(self, *_):
                 pass

@@ -29,7 +29,7 @@ def ordem(dag) -> dict[str, set[str]]:
 
 
 def test_cada_fonte_e_cada_cidade_tem_as_proprias_dags(dags):
-    cidade = {"prefeitura_4304606", "inconsistencias_4304606"}
+    cidade = {"prefeitura_4304606", "licitacoes_4304606", "inconsistencias_4304606"}
     assert set(dags) == {"preparar_banco", "ceis", "cnep", "receita"} | cidade
 
 
@@ -45,9 +45,9 @@ def test_carga_da_prefeitura(dags):
     }
 
 
-@pytest.mark.parametrize("lista", ["ceis", "cnep"])
-def test_carga_da_lista_de_punidos(dags, lista):
-    assert ordem(dags[lista]) == {"baixar": {"gravar"}, "gravar": set()}
+@pytest.mark.parametrize("carga", ["ceis", "cnep", "licitacoes_4304606"])
+def test_carga_que_baixa_um_arquivo_e_grava(dags, carga):
+    assert ordem(dags[carga]) == {"baixar": {"gravar"}, "gravar": set()}
 
 
 def test_cada_regra_e_uma_tarefa_que_nao_depende_das_outras(dags):
@@ -55,13 +55,14 @@ def test_cada_regra_e_uma_tarefa_que_nao_depende_das_outras(dags):
     assert ordem(dags["inconsistencias_4304606"]) == regras | {
         "cadastros.baixar": {"cadastros.gravar"},
         # Uma falha na consulta à Receita só segura a regra que usa esses dados.
-        "cadastros.gravar": {"fornecedores-ligados"},
+        "cadastros.gravar": {"fornecedores-ligados", "ligados-na-mesma-licitacao"},
     }
 
 
 def test_inconsistencias_rodam_quando_chega_dado_novo(dags):
-    contratos, punidos, cnpj = dags["inconsistencias_4304606"].timetable.asset_condition.objects
-    assert (contratos.name, cnpj.name) == ("contratos_4304606", "receita")
+    contratos, licitacoes, punidos, cnpj = dags["inconsistencias_4304606"].timetable.asset_condition.objects
+    nomes = (contratos.name, licitacoes.name, cnpj.name)
+    assert nomes == ("contratos_4304606", "licitacoes_4304606", "receita")
     assert (type(punidos).__name__, [a.name for a in punidos.objects]) == ("AssetAll", ["ceis", "cnep"])
     avisam = {
         (dag.dag_id, tarefa.task_id): [saida.name for saida in tarefa.outlets]
@@ -71,6 +72,7 @@ def test_inconsistencias_rodam_quando_chega_dado_novo(dags):
     }
     assert avisam == {
         ("prefeitura_4304606", "contratos.gravar"): ["contratos_4304606"],
+        ("licitacoes_4304606", "gravar"): ["licitacoes_4304606"],
         ("ceis", "gravar"): ["ceis"],
         ("cnep", "gravar"): ["cnep"],
         ("receita", "trocar_base"): ["receita"],

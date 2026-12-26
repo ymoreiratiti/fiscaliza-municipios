@@ -48,6 +48,7 @@ As cargas começam sozinhas. Os primeiros casos aparecem no painel em cerca de 2
 | DAG | Quando | Primeira vez | Depois |
 | --- | --- | --- | --- |
 | CEIS e CNEP, listas de punidos | Segunda, 3h | 1 minuto | 1 minuto |
+| Licitações no tribunal do estado, uma por cidade | Segunda, 3h30 | 1 minuto | 1 minuto |
 | Prefeitura, uma por cidade | Segunda, 4h | 20 minutos | 1 minuto |
 | Inconsistências, uma por cidade | Quando chega dado novo | Segundos | Segundos |
 | CNPJ da Receita Federal | Domingo, 1h | 1 hora | 1 hora, uma vez por mês |
@@ -61,19 +62,31 @@ Para um portal da Ábaco, copie `dags/prefeituras/canoas_4304606.py` e troque os
 ```python
 """Cidade Exemplo/RS, portal da Ábaco."""
 
+from fiscaliza.licitacoes import licitacoes_tce_rs
 from fiscaliza.prefeituras import prefeitura_abaco
 
+CIDADE = {
+    "ibge": "0000000",  # código do IBGE, com 7 dígitos
+    "nome": "Cidade Exemplo",
+    "uf": "RS",
+    "cnpj": "00000000000000",  # CNPJ da prefeitura, só números
+}
+
+licitacoes = licitacoes_tce_rs(**CIDADE, orgao="00000", agenda="30 4 * * 1")
 carga, inconsistencias = prefeitura_abaco(
-    ibge="0000000",  # código do IBGE, com 7 dígitos
-    nome="Cidade Exemplo",
-    uf="RS",
-    cnpj="00000000000000",  # CNPJ da prefeitura, só números
+    **CIDADE,
     url="https://transparencia.exemplo.rs.gov.br/transparencia/servlet/",
     agenda="0 5 * * 1",  # segunda-feira, às 5h de Brasília
 )
 ```
 
-As duas DAGs da cidade aparecem no Airflow em cerca de um minuto, sem reiniciar nada. Para outro provedor, veja
+As três DAGs da cidade aparecem no Airflow em cerca de um minuto, sem reiniciar nada.
+
+- **`orgao`** é o código da prefeitura no TCE-RS. Procure "Licitações PM DE" e o nome da cidade em
+  [dados.tce.rs.gov.br](https://dados.tce.rs.gov.br/dataset). O número está no link do arquivo ZIP.
+- **Fora do Rio Grande do Sul**, apague as linhas de licitações. Ainda não há conector para outros tribunais.
+
+Para outro provedor de portal, veja
 [Desenvolver](docs/desenvolver.md#incluir-um-provedor).
 
 ## Manter

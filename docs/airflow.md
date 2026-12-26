@@ -35,9 +35,12 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
 
 - **Prefeitura:** contratos do ano e folha do mês. Depois da primeira vez, abre só a página dos contratos novos ou
   alterados, com pausa de um segundo para não sobrecarregar o portal.
+- **Licitações:** o arquivo semanal do LicitaCon, do TCE-RS, com licitações, dispensas, inexigibilidades e
+  credenciamentos de 2025 em diante, e todos os participantes. Traz as mais antigas que ainda geraram contrato desde 2025. Também liga cada contrato do portal à licitação de onde
+  saiu. Para trazer anos anteriores, use `desde=2020`, por exemplo, no arquivo da cidade.
 - **CEIS e CNEP:** a lista nacional do dia, com as punições em vigor. As que saem da lista continuam no banco.
-- **Inconsistências:** busca o cadastro dos fornecedores na base da Receita e executa cada regra. Roda de novo quando chegam
-  contratos, listas ou um mês novo da Receita.
+- **Inconsistências:** busca o cadastro dos fornecedores e dos participantes de licitação na base da Receita e executa cada regra. Roda de novo quando chegam
+  contratos, licitações, listas ou um mês novo da Receita.
 - **Receita:** 37 arquivos, 8 GB. Confere toda semana e só baixa quando há um mês novo completo, com uma tarefa
   para cada arquivo e três downloads por vez. Se o download cai,
   continua de onde parou. A base em uso só é trocada depois que a nova foi conferida.
@@ -47,7 +50,7 @@ A lista de contratos não mostra mudanças que só aparecem na página de cada u
 
 As versões antigas não se perdem:
 
-- Um contrato ou uma punição que muda guarda a versão anterior, e o que sai da fonte recebe a data em que saiu.
+- Um contrato, uma licitação ou uma punição que muda guarda a versão anterior, e o que sai da fonte recebe a data em que saiu.
 - A Receita guarda, a cada mês novo, as mudanças de sócios, endereço, contato, situação, capital e atividade.
 
 ## Trocar a pasta do projeto
@@ -60,7 +63,8 @@ O histórico do Airflow fica num volume do Docker, e os dados ficam em `dados/`.
 
 - **Memória:** reserve 6 GB para o Docker. Parado, o programa usa cerca de 1 GB, e a carga da Receita chega a 3 GB.
 - **Disco:** a base da Receita ocupa 10 GB, e a carga precisa de 45 GB livres. A imagem ocupa 2 GB.
-- **Adiar a Receita:** desligue a DAG dela na tela do Airflow. Só a regra `fornecedores-ligados` depende dela.
+- **Adiar a Receita:** desligue a DAG dela na tela do Airflow. Só as regras `fornecedores-ligados` e
+  `ligados-na-mesma-licitacao` dependem dela.
 
 No Docker Desktop, a memória fica em **Settings > Resources**.
 

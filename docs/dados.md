@@ -16,6 +16,8 @@ dados/
 │   └── ceis-<data>-coleta<n>.zip
 ├── cnep/                                     punições da Lei Anticorrupção, da CGU
 │   └── cnep-<data>-coleta<n>.zip
+├── licitacon/<código do IBGE>/               licitações do TCE-RS, com participantes e contratos
+│   └── licitacoes-<data>-coleta<n>.zip       os dois pacotes do tribunal, como vieram
 ├── receita-federal/
 │   ├── atual.txt                             nome do arquivo em uso
 │   ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
@@ -27,7 +29,7 @@ dados/
     └── dossie-<n>.pdf
 ```
 
-- **Não apague** `prefeituras/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`. O dossiê cita o SHA-256 de cada
+- **Não apague** `prefeituras/`, `licitacon/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`. O dossiê cita o SHA-256 de cada
   arquivo, que só comprova a origem com o arquivo guardado. Eles podem trazer CPF inteiro.
 - **Não apague** `receita-federal/historico.duckdb`. A base nova não traz os meses anteriores.
 - **Pode apagar** o resto de `receita-federal/`. A próxima carga refaz.
@@ -107,7 +109,8 @@ erDiagram
 ### Dados padronizados
 
 As tabelas são as mesmas para qualquer provedor. Quando um contrato muda, `registro_id` passa a apontar para o conteúdo
-novo, e `contrato_versao` guarda todos. `sancao_versao` faz o mesmo com as punições.
+novo, e `contrato_versao` guarda todos. `sancao_versao` e `licitacao_versao` fazem o
+mesmo com as punições e as licitações.
 
 `empresa` e `contato` trazem o cadastro dos fornecedores na Receita, copiado da base nacional a cada mês novo.
 `contato.busca` é o valor num formato que permite comparar, e `contato.empresas` conta quantas empresas ativas no país usam
@@ -226,6 +229,66 @@ erDiagram
 
 <!-- fim -->
 
+### Licitações
+
+`licitacao` também guarda dispensa, inexigibilidade e credenciamento. `competitiva` é 1 quando os participantes disputam entre
+si. `proposta.lote` é o lote, o item ou `global`, quando a licitação é julgada inteira. `contrato.licitacao_id` liga o
+contrato do portal à licitação de onde saiu.
+
+<!-- diagrama licitacoes -->
+
+```mermaid
+erDiagram
+    licitacao {
+        integer id PK
+        text prefeitura_ibge FK
+        integer fonte_id FK
+        text chave_fonte
+        text numero
+        text modalidade
+        integer competitiva
+        text amparo
+        text objeto
+        text ramo
+        text data
+        integer valor_centavos
+        integer ultima_coleta_id FK
+        text sumiu_em
+        integer registro_id FK
+    }
+    licitacao_versao {
+        integer licitacao_id PK, FK
+        integer registro_id PK, FK
+        integer coleta_id FK
+    }
+    participante {
+        integer licitacao_id PK, FK
+        integer pessoa_id PK, FK
+        integer venceu
+        text habilitacao
+    }
+    proposta {
+        integer licitacao_id PK, FK
+        integer pessoa_id PK, FK
+        text lote PK
+        integer valor_centavos
+        integer venceu
+    }
+    prefeitura ||--o{ licitacao : "prefeitura_ibge"
+    fonte ||--o{ licitacao : "fonte_id"
+    coleta ||--o{ licitacao : "ultima_coleta_id"
+    registro_bruto ||--o{ licitacao : "registro_id"
+    licitacao ||--o{ licitacao_versao : "licitacao_id"
+    registro_bruto ||--o{ licitacao_versao : "registro_id"
+    coleta ||--o{ licitacao_versao : "coleta_id"
+    licitacao ||--o{ participante : "licitacao_id"
+    pessoa ||--o{ participante : "pessoa_id"
+    licitacao ||--o{ proposta : "licitacao_id"
+    pessoa ||--o{ proposta : "pessoa_id"
+```
+
+<!-- fim -->
+
 ### Regras, indícios e dossiês
 
 Uma regra gera indícios, e cada indício aponta os registros que o sustentam em `evidencia`. A nota de confiança fica em
@@ -332,24 +395,6 @@ Já existem no banco, mas nenhum coletor as preenche.
 
 ```mermaid
 erDiagram
-    licitacao {
-        integer id PK
-        text prefeitura_ibge FK
-        integer fonte_id FK
-        text numero
-        text modalidade
-        text amparo
-        text objeto
-        text ramo
-        text data
-        integer valor_centavos
-        integer registro_id FK
-    }
-    participante {
-        integer licitacao_id PK, FK
-        integer pessoa_id PK, FK
-        integer venceu
-    }
     aditivo {
         integer id PK
         integer contrato_id FK
@@ -394,11 +439,6 @@ erDiagram
         integer valor
         text fundamento
     }
-    prefeitura ||--o{ licitacao : "prefeitura_ibge"
-    fonte ||--o{ licitacao : "fonte_id"
-    registro_bruto |o--o{ licitacao : "registro_id"
-    licitacao ||--o{ participante : "licitacao_id"
-    pessoa ||--o{ participante : "pessoa_id"
     contrato ||--o{ aditivo : "contrato_id"
     registro_bruto |o--o{ aditivo : "registro_id"
     prefeitura ||--o{ despesa : "prefeitura_ibge"

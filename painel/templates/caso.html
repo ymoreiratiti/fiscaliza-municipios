@@ -6,7 +6,7 @@
 {% endmacro %}
 {% set destino = {'regra': caso.regra.codigo, 'ibge': caso.prefeitura.ibge, 'pessoa_id': caso.pessoa.id} %}
 <h1>{{ caso.nome }}</h1>
-<p>{% for p in caso.fornecedores %}{{ p.documento | documento }}{{ ", " if not loop.last }}{% endfor %}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
+<p>{% for p in caso.fornecedores %}{{ p.documento | documento }}{{ ", " if not loop.last }}{% endfor %}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {% if caso.licitacoes %}participaram de {{ caso.licitacoes | length }} {{ "licitação" if caso.licitacoes | length == 1 else "licitações" }}. Valor do que venceram: {{ caso.valor_centavos | reais }}.{% else %}{{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.{% endif %}</p>
 <p class="ressalva"><strong>Antes de decidir:</strong> {{ caso.regra.ressalva }} Abra as fontes de cada indício e confira.</p>
 
 {% if caso.sancoes %}
@@ -32,6 +32,19 @@
   {% endif %}
 </section>
 {% endfor %}
+{% endif %}
+
+{% if caso.licitacoes %}
+<h2>As licitações</h2>
+<div class="rolagem"><table>
+  <thead><tr><th>Licitação</th><th>Data</th><th>Objeto</th><th>Participantes</th></tr></thead>
+  <tbody>
+  {% for l in caso.licitacoes %}
+  <tr><td><a href="{{ l.registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ l.modalidade }} {{ l.numero }}</a></td><td>{{ l.data | dia }}</td><td>{{ l.objeto or "não informado" }}</td>
+    <td>{% set todos = l.registro.dados_json.participantes %}<details><summary>{{ todos | length }}</summary><ul>{% for p in todos %}<li>{{ p | join("; ") }}</li>{% endfor %}</ul></details></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
 {% endif %}
 
 <h2>Notas do caso</h2>

@@ -17,9 +17,8 @@ GRUPOS = {
         "pessoa", "sancao", "sancao_versao", "contrato", "contrato_versao", "servidor_mes",
         "empresa", "contato",
     ],
-    "previstas": [
-        "licitacao", "participante", "aditivo", "despesa", "socio", "identificacao", "parametro",
-    ],
+    "licitacoes": ["licitacao", "licitacao_versao", "participante", "proposta"],
+    "previstas": ["aditivo", "despesa", "socio", "identificacao", "parametro"],
     "indicios": ["regra", "execucao", "indicio", "evidencia", "revisao", "dossie", "dossie_indicio", "envio"],
 }  # fmt: skip
 

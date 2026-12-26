@@ -6,6 +6,7 @@
 | --- | --- |
 | `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
 | `fornecedores-ligados` | Fornecedores diferentes da mesma prefeitura com o mesmo endereço, telefone ou e-mail na Receita |
+| `ligados-na-mesma-licitacao` | Empresas com o mesmo endereço, telefone ou e-mail que participaram da mesma licitação |
 
 ## Do indício ao tribunal de contas
 
@@ -34,8 +35,8 @@ multiplicação das duas, com os casos descartados no fim.
 
 | Parte da relevância | Pontos |
 | --- | --- |
-| Gravidade da regra | 35 para empresa punida, 15 para fornecedores ligados |
-| Valor somado dos contratos | 10 com qualquer valor, 20 a partir de R$ 65 mil, 35 a partir de R$ 500 mil, 50 a partir de R$ 5 milhões |
+| Gravidade da regra | 35 para empresa punida, 30 para ligadas na mesma licitação, 15 para fornecedores ligados |
+| Valor somado dos contratos, ou do que as empresas venceram na licitação | 10 com qualquer valor, 20 a partir de R$ 65 mil, 35 a partir de R$ 500 mil, 50 a partir de R$ 5 milhões |
 | Outras regras que apontam um fornecedor do caso | 15 por regra, até 30 |
 
 ## Empresa punida contratada
@@ -79,7 +80,25 @@ contabilidade são divididos sem nada de errado.
 - A rua precisa estar escrita igual, fora acentos e maiúsculas. Uma abreviação diferente pode esconder uma ligação.
 
 Dividir um contato não é irregular. O que merece verificação é se as empresas disputaram a mesma licitação como concorrentes,
-o que os dados coletados ainda não mostram.
+e disso cuida a próxima regra.
+
+## Ligadas na mesma licitação
+
+Compara todos os participantes de cada licitação, tenham vencido ou não. Cada par em cada licitação é um indício.
+
+Os contatos têm os mesmos pesos da regra anterior. A eles se soma o que as duas disputaram:
+
+| O que as duas disputaram | Pontos |
+| --- | --- |
+| O mesmo lote ou item, ou uma licitação sem lotes | 20 |
+| Não se sabe, porque a fonte não traz as propostas das duas | 0 |
+| Lotes diferentes, pelas propostas registradas | −10 |
+
+- Em pregão, o TCE-RS só exige as propostas vencedoras. Por isso há participantes sem proposta, e lotes diferentes não
+  descartam o par.
+- Credenciamento, chamamento, dispensa comum, inexigibilidade e adesão a ata ficam de fora, porque os participantes não
+  disputam entre si. Dispensa eletrônica entra.
+- O valor é o que o par venceu. Pode ser zero, e o indício continua valendo.
 
 ## Incluir uma regra
 
@@ -98,7 +117,7 @@ o que os dados coletados ainda não mostram.
 3. Devolva as colunas descritas no começo de `fiscaliza/cruzar.py`.
 4. Rode `docker compose up -d --build`.
 
-`precisa` aceita `contratos`, `servidores`, `CEIS`, `CNEP` e `receita`. A regra é pulada enquanto faltar algum.
+`precisa` aceita `contratos`, `licitacoes`, `servidores`, `CEIS`, `CNEP` e `receita`. A regra é pulada enquanto faltar algum.
 
 Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Se a mudança é só de texto ou
 de fator, e a regra acha os mesmos indícios, inclua `-- continua: <sql_sha256 da versão anterior>` para manter as revisões. Mudar só `precisa`, a gravidade

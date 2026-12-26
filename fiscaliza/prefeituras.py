@@ -25,8 +25,8 @@ REGRAS = {
 }
 SOBRE_AS_REGRAS = """Executa as regras com os dados de uma prefeitura.
 
-Roda sozinha quando chegam contratos da prefeitura, listas novas de punidos ou um mês novo da Receita. Uma
-regra sem todos os dados de que precisa é pulada, e roda quando eles chegarem.
+Roda sozinha quando chegam contratos ou licitações da prefeitura, listas novas de punidos ou um mês novo da
+Receita. Uma regra sem todos os dados de que precisa é pulada, e roda quando eles chegarem.
 """
 OPCOES = {
     "ano": Param(
@@ -83,7 +83,7 @@ def coletar(prefeitura: Prefeitura, conjunto: str, opcao: str, saidas: list[Asse
 
 @task_group(group_id="cadastros")
 def consultar_receita(ibge: str) -> None:
-    @task(task_display_name="Procurar os fornecedores na Receita")
+    @task(task_display_name="Procurar as empresas na Receita")
     def baixar(ibge: str) -> int:
         from airflow.sdk.exceptions import AirflowSkipException
 
@@ -95,7 +95,7 @@ def consultar_receita(ibge: str) -> None:
             # Na primeira vez, a carga da Receita ainda está rodando. Ela dispara esta DAG quando termina.
             raise AirflowSkipException(str(erro)) from erro
         if coleta_id is None:
-            raise AirflowSkipException("Todos os fornecedores já estão no banco com a base em uso")
+            raise AirflowSkipException("Todas as empresas já estão no banco com a base em uso")
         return coleta_id
 
     @task(task_display_name="Gravar no banco")
@@ -139,6 +139,7 @@ def criar_dags(prefeitura: Prefeitura, agenda: str) -> tuple[DAG, DAG]:
     """A DAG que coleta e a que procura inconsistências, separadas para cada uma ter o próprio histórico."""
     ibge, nome = prefeitura.ibge, f"{prefeitura.nome}/{prefeitura.uf} ({prefeitura.ibge})"
     contratos_novos = Asset(f"contratos_{ibge}")
+    licitacoes_novas = Asset(f"licitacoes_{ibge}")
     with DAG(
         f"prefeitura_{ibge}",
         dag_display_name=nome,
@@ -162,7 +163,7 @@ def criar_dags(prefeitura: Prefeitura, agenda: str) -> tuple[DAG, DAG]:
         dag_display_name=f"Inconsistências em {nome}",
         description="Executa as regras quando chega dado novo da prefeitura ou de uma fonte nacional",
         # CEIS e CNEP chegam com minutos de diferença. Esperar as duas evita rodar duas vezes seguidas.
-        schedule=AssetAny(contratos_novos, AssetAll(CEIS, CNEP), CNPJ),
+        schedule=AssetAny(contratos_novos, licitacoes_novas, AssetAll(CEIS, CNEP), CNPJ),
         tags=["inconsistências", "prefeitura"],
         doc_md=SOBRE_AS_REGRAS,
         **PADRAO,

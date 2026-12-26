@@ -11,7 +11,7 @@ from alembic.util import CommandError
 from sqlalchemy import Connection, Engine, create_engine, event, inspect, select
 from sqlalchemy.orm import Session
 
-from fiscaliza.cadastro import PROVEDORES, Prefeitura
+from fiscaliza.cadastro import PROVEDORES, Cidade, Prefeitura
 from fiscaliza.modelos import Fonte, Provedor
 from fiscaliza.modelos import Prefeitura as PrefeituraNoBanco
 from fiscaliza.normalizar import nome_busca
@@ -87,13 +87,11 @@ def _atualizar_esquema(caminho: Path) -> None:
 
 def registrar_fonte(sessao: Session, prefeitura: Prefeitura) -> Fonte:
     """Grava a prefeitura e o portal dela, e devolve a fonte."""
+    _registrar_prefeitura(sessao, prefeitura.ibge, prefeitura.nome, prefeitura.uf, prefeitura.cnpj)
     provedor = sessao.scalar(select(Provedor).where(Provedor.codigo == prefeitura.provedor))
     if provedor is None:
         provedor = Provedor(codigo=prefeitura.provedor, nome=PROVEDORES[prefeitura.provedor])
         sessao.add(provedor)
-    sessao.merge(
-        PrefeituraNoBanco(ibge=prefeitura.ibge, nome=prefeitura.nome, uf=prefeitura.uf, cnpj=prefeitura.cnpj)
-    )
     codigo = f"portal-{prefeitura.ibge}"
     fonte = sessao.scalar(select(Fonte).where(Fonte.codigo == codigo))
     if fonte is None:
@@ -104,6 +102,20 @@ def registrar_fonte(sessao: Session, prefeitura: Prefeitura) -> Fonte:
     fonte.config_json = dict(prefeitura.paginas)
     sessao.flush()
     return fonte
+
+
+def registrar_fonte_da_cidade(sessao: Session, codigo: str, cidade: Cidade, url_base: str) -> Fonte:
+    """Grava uma fonte com dados de uma prefeitura que não é o portal dela, como um tribunal de contas."""
+    _registrar_prefeitura(sessao, cidade.ibge, cidade.nome, cidade.uf, cidade.cnpj)
+    fonte = registrar_fonte_nacional(sessao, f"{codigo}-{cidade.ibge}", url_base)
+    fonte.prefeitura_ibge = cidade.ibge
+    sessao.flush()
+    return fonte
+
+
+def _registrar_prefeitura(sessao: Session, ibge: str, nome: str, uf: str, cnpj: str) -> None:
+    sessao.merge(PrefeituraNoBanco(ibge=ibge, nome=nome, uf=uf, cnpj=cnpj))
+    sessao.flush()
 
 
 def registrar_fonte_nacional(sessao: Session, codigo: str, url_base: str) -> Fonte:

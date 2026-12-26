@@ -14,8 +14,8 @@ from sqlalchemy import Engine, delete, insert, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from fiscaliza import banco as bd
-from fiscaliza.cadastro import Prefeitura
-from fiscaliza.coletores import COLETORES, cgu, receita
+from fiscaliza.cadastro import Cidade, Prefeitura
+from fiscaliza.coletores import COLETORES, cgu, licitacon, receita
 from fiscaliza.coletores.registro import Registro
 from fiscaliza.modelos import (
     ArquivoOrigem,
@@ -24,7 +24,12 @@ from fiscaliza.modelos import (
     Contrato,
     ContratoVersao,
     Empresa,
+    Fonte,
+    Licitacao,
+    LicitacaoVersao,
+    Participante,
     Pessoa,
+    Proposta,
     RegistroBruto,
     Sancao,
     SancaoVersao,
@@ -81,7 +86,12 @@ def gravar_conjunto(banco: Engine, prefeitura: Prefeitura, coleta_id: int, pasta
         caminho = pasta / arquivo.caminho
         registros = _ler(coletor.ler(prefeitura, coleta.conjunto, coleta.periodo, caminho, conhecidos))
         funcao = {"contratos": _gravar_contratos, "servidores": _gravar_servidores}[coleta.conjunto]
-        return funcao(sessao, prefeitura, coleta.fonte_id, coleta.id, arquivo.id, coleta.periodo, registros)
+        resultado = funcao(
+            sessao, prefeitura, coleta.fonte_id, coleta.id, arquivo.id, coleta.periodo, registros
+        )
+        if coleta.conjunto == "contratos":
+            _ligar_contratos(sessao, prefeitura.ibge)
+        return resultado
 
     return _gravar(banco, coleta_id, gravar)
 
@@ -117,8 +127,56 @@ def gravar_sancoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
     return _gravar(banco, coleta_id, gravar)
 
 
+def _periodo_das_licitacoes(desde: str, publicado: str) -> str:
+    return f"{desde} a {publicado}"
+
+
+def licitacoes_gravadas(banco: Engine, ibge: str, desde: str, publicado: str) -> bool:
+    """Diz se o arquivo desta data, com este ano inicial, já entrou no banco."""
+    with Session(banco) as sessao:
+        consulta = (
+            select(Coleta.id)
+            .join(Fonte)
+            .where(
+                Fonte.codigo == f"licitacon-{ibge}",
+                Coleta.periodo == _periodo_das_licitacoes(desde, publicado),
+                Coleta.situacao == "ok",
+            )
+        )
+        return sessao.scalar(consulta.limit(1)) is not None
+
+
+def baixar_licitacoes(
+    banco: Engine, cidade: Cidade, orgao: str, desde: str, publicado: str, pasta: Path
+) -> int:
+    with Session(banco) as sessao, sessao.begin():
+        fonte_id = bd.registrar_fonte_da_cidade(sessao, "licitacon", cidade, licitacon.URL_BASE).id
+    return _baixar(
+        banco,
+        fonte_id=fonte_id,
+        conjunto=licitacon.CONJUNTO,
+        periodo=_periodo_das_licitacoes(desde, publicado),
+        pasta=pasta,
+        nome=f"licitacon/{cidade.ibge}/licitacoes-{publicado}",
+        extensao=".zip",
+        url=licitacon.endereco(orgao),
+        baixar=lambda caminho: licitacon.baixar(orgao, caminho),
+    )
+
+
+def gravar_licitacoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
+    def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
+        desde = coleta.periodo[:4]
+        registros = _ler(licitacon.ler(pasta / arquivo.caminho, desde))
+        resultado = _gravar_licitacoes(sessao, coleta.fonte, coleta.id, arquivo.id, desde, registros)
+        _ligar_contratos(sessao, coleta.fonte.prefeitura_ibge)
+        return resultado
+
+    return _gravar(banco, coleta_id, gravar)
+
+
 def baixar_cadastros(banco: Engine, ibge: str, pasta: Path) -> int | None:
-    """Consulta na base da Receita os fornecedores da prefeitura que faltam ou mudaram de mês.
+    """Consulta na base da Receita quem vendeu ou disputou licitação e falta no banco, ou mudou de mês.
 
     Devolve None se todos já estão no banco com o mês da base em uso.
     """
@@ -128,11 +186,20 @@ def baixar_cadastros(banco: Engine, ibge: str, pasta: Path) -> int | None:
         raise SemBaseDaReceita("A base da Receita ainda não foi carregada")
     atualizadas = select(Empresa.pessoa_id).where(Empresa.referencia == mes)
     with Session(banco) as sessao, sessao.begin():
+        fornecedores = select(Contrato.fornecedor_id).where(
+            Contrato.prefeitura_ibge == ibge, Contrato.fornecedor_id.is_not(None)
+        )
+        participantes = (
+            select(Participante.pessoa_id)
+            .join(Licitacao)
+            .where(Licitacao.prefeitura_ibge == ibge, Licitacao.competitiva == 1)
+        )
         cnpjs = sessao.scalars(
-            select(Pessoa.documento)
-            .join(Contrato, Contrato.fornecedor_id == Pessoa.id)
-            .where(Contrato.prefeitura_ibge == ibge, Pessoa.tipo == "PJ", Pessoa.id.not_in(atualizadas))
-            .distinct()
+            select(Pessoa.documento).where(
+                Pessoa.tipo == "PJ",
+                Pessoa.id.in_(fornecedores.union(participantes)),
+                Pessoa.id.not_in(atualizadas),
+            )
         ).all()
         if not cnpjs:
             return None
@@ -348,6 +415,96 @@ def _gravar_sancoes(sessao: Session, lista, coleta_id, arquivo_id, registros) ->
         .execution_options(synchronize_session=False)
     ).rowcount
     return resultado
+
+
+def _gravar_licitacoes(sessao: Session, fonte: Fonte, coleta_id, arquivo_id, desde, registros) -> Resultado:
+    consulta = select(Licitacao).filter_by(fonte_id=fonte.id).options(joinedload(Licitacao.registro))
+    gravadas = {licitacao.chave_fonte: licitacao for licitacao in sessao.scalars(consulta)}
+    pessoas = {_chave_da_pessoa(p.tipo, p.documento, p.nome_busca): p for p in sessao.scalars(select(Pessoa))}
+    resultado = Resultado(total=len(registros))
+    for registro in registros:
+        campos = dict(registro.dados)
+        licitacao = gravadas.get(campos["chave_fonte"])
+        if licitacao is not None and licitacao.registro.dados_json == registro.original:
+            licitacao.ultima_coleta_id, licitacao.sumiu_em = coleta_id, None
+            continue
+        if licitacao is None:
+            resultado.novos += 1
+            licitacao = Licitacao(fonte_id=fonte.id, prefeitura_ibge=fonte.prefeitura_ibge)
+        else:
+            resultado.alterados += 1
+        participantes = campos.pop("participantes")
+        original = RegistroBruto(**_original(arquivo_id, registro))
+        campos |= {"registro": original, "ultima_coleta_id": coleta_id, "sumiu_em": None}
+        for campo, valor in campos.items():
+            setattr(licitacao, campo, valor)
+        licitacao.versoes.append(LicitacaoVersao(registro=original, coleta_id=coleta_id))
+        sessao.add(licitacao)
+        sessao.flush()
+        _trocar_participantes(sessao, licitacao.id, participantes, pessoas)
+    resultado.sumidos = sessao.execute(
+        update(Licitacao)
+        .where(
+            Licitacao.fonte_id == fonte.id,
+            Licitacao.chave_fonte >= desde,  # a chave começa pelo ano
+            Licitacao.ultima_coleta_id != coleta_id,
+            Licitacao.sumiu_em.is_(None),
+        )
+        .values(sumiu_em=_agora())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    return resultado
+
+
+def _trocar_participantes(sessao: Session, licitacao_id: int, participantes: list[dict], pessoas) -> None:
+    sessao.execute(delete(Proposta).filter_by(licitacao_id=licitacao_id))
+    sessao.execute(delete(Participante).filter_by(licitacao_id=licitacao_id))
+    linhas, propostas = {}, {}
+    for participante in participantes:
+        dados = participante["pessoa"]
+        busca = nome_busca(dados["nome"])
+        chave = _chave_da_pessoa(dados["tipo"], dados["documento"], busca)
+        if chave not in pessoas:
+            pessoas[chave] = Pessoa(**dados, nome_busca=busca)
+            sessao.add(pessoas[chave])
+            sessao.flush()
+        # Dois CPFs mascarados podem ficar iguais, então a chave é conferida de novo.
+        ids = {"licitacao_id": licitacao_id, "pessoa_id": pessoas[chave].id}
+        linhas[ids["pessoa_id"]] = ids | {
+            "venceu": participante["venceu"],
+            "habilitacao": participante["habilitacao"],
+        }
+        for proposta in participante["propostas"]:
+            propostas[ids["pessoa_id"], proposta["lote"]] = ids | proposta
+    if linhas:
+        sessao.execute(insert(Participante), list(linhas.values()))
+    if propostas:
+        sessao.execute(insert(Proposta), list(propostas.values()))
+
+
+def _ligar_contratos(sessao: Session, ibge: str) -> None:
+    """Liga cada contrato do portal à licitação de onde saiu, por número, ano e contratado."""
+    consulta = (
+        select(Licitacao.id, RegistroBruto.dados_json)
+        .join(RegistroBruto, RegistroBruto.id == Licitacao.registro_id)
+        .where(Licitacao.prefeitura_ibge == ibge, Licitacao.sumiu_em.is_(None))
+    )
+    de_onde = {
+        (int(numero), ano, _raiz(documento)): licitacao_id
+        for licitacao_id, original in sessao.execute(consulta)
+        for numero, ano, documento in original["contratos"]
+    }
+    contratos = select(Contrato).filter_by(prefeitura_ibge=ibge).options(joinedload(Contrato.fornecedor))
+    for contrato in sessao.scalars(contratos):
+        numero, _, ano = contrato.numero.partition("/")
+        documento = contrato.fornecedor and contrato.fornecedor.documento
+        chave = (int(numero), ano, _raiz(documento)) if numero.isdigit() and documento else None
+        contrato.licitacao_id = de_onde.get(chave)
+
+
+def _raiz(documento: str | None) -> str | None:
+    """O contrato pode estar no nome da matriz numa fonte e no de uma filial em outra."""
+    return documento[:8] if documento and "*" not in documento else documento
 
 
 def _gravar_cadastros(sessao: Session, arquivo_id, registros) -> Resultado:
