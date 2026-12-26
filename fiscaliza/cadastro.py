@@ -1,9 +1,7 @@
-"""Cadastro das prefeituras e do provedor do portal de cada uma."""
+"""Dados de uma prefeitura e do portal dela. Cada uma é declarada no próprio arquivo, em dags/prefeituras/."""
 
 import re
-import tomllib
 from dataclasses import dataclass
-from pathlib import Path
 
 PROVEDORES = {"abaco": "Ábaco"}
 
@@ -18,14 +16,12 @@ class Prefeitura:
     url_base: str
     paginas: dict[str, str]
 
-
-def carregar(caminho: Path) -> dict[str, Prefeitura]:
-    with caminho.open("rb") as arquivo:
-        dados = tomllib.load(arquivo)
-    prefeituras = {ibge: Prefeitura(ibge=ibge, **campos) for ibge, campos in dados.items()}
-    for prefeitura in prefeituras.values():
-        if not re.fullmatch(r"\d{7}", prefeitura.ibge):
-            raise ValueError(f"{prefeitura.ibge}: use o código do IBGE, com 7 dígitos")
-        if prefeitura.provedor not in PROVEDORES:
-            raise ValueError(f"{prefeitura.ibge}: provedor desconhecido: {prefeitura.provedor}")
-    return prefeituras
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"\d{7}", self.ibge):
+            raise ValueError(f"{self.ibge}: use o código do IBGE, com 7 dígitos")
+        if not re.fullmatch(r"\d{14}", self.cnpj):
+            raise ValueError(f"{self.ibge}: use o CNPJ da prefeitura só com números")
+        if self.provedor not in PROVEDORES:
+            raise ValueError(f"{self.ibge}: provedor desconhecido: {self.provedor}")
+        if not self.url_base.endswith("/"):
+            raise ValueError(f"{self.ibge}: o endereço do portal precisa terminar com /")

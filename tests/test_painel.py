@@ -4,8 +4,9 @@ import pytest
 from conftest import contrato, sancao
 from sqlalchemy.orm import Session
 
-from fiscaliza import casos, dossie, painel
+from fiscaliza import banco as bd
 from fiscaliza.formatos import campos, documento, reais
+from painel import app, casos, dossie
 
 ORIGEM = {"Origin": "http://localhost"}
 
@@ -37,7 +38,7 @@ def cliente(cruzamento, tmp_path, monkeypatch):
     monkeypatch.setattr(dossie, "sync_playwright", Navegador)
     monkeypatch.setattr(dossie, "fotografar", lambda navegador, urls: {u: {"imagem": None} for u in urls})
     monkeypatch.setattr(dossie, "_pdf", lambda navegador, html: html.encode())
-    cliente = painel.criar(cruzamento.motor, tmp_path).test_client()
+    cliente = app.criar(cruzamento.motor, tmp_path).test_client()
     cliente.caso = re.search(r'href="(/caso/[^"]+)"', cliente.get("/").text)[1]
     cliente.indicios = re.findall(r'name="indicio" value="(\d+)"', cliente.get(cliente.caso).text)
     return cliente
@@ -80,6 +81,14 @@ def test_revisao_exige_motivo_e_vale_a_mais_recente(cliente):
     assert revisar(cliente, "999").status_code == 400
 
 
+def test_nova_coleta_e_novo_cruzamento_mantem_a_revisao(cliente, cruzamento):
+    revisar(cliente, *cliente.indicios, motivo="Conferi e guardei")
+    antes = cliente.get(cliente.caso).text
+    assert "Conferi e guardei" in antes
+    cruzamento.cruzar(contrato("1"), contrato("2", numero="0002/2026"))
+    assert cliente.get(cliente.caso).text.count("Conferi e guardei") == antes.count("Conferi e guardei")
+
+
 def test_registro_de_envio_e_resposta(cliente, cruzamento):
     revisar(cliente, *cliente.indicios)
     enviar(cliente, cliente.caso + "/dossie")
@@ -101,25 +110,28 @@ def test_outro_site_nao_le_nem_altera_o_painel(cliente):
         assert cliente.post(cliente.caso + "/revisao", data=dados, headers=origem).status_code == 403
 
 
-def test_na_rede_o_painel_exige_a_senha_da_instalacao(cruzamento, tmp_path):
-    senha = painel.senha_da_rede(tmp_path)
-    arquivo = tmp_path / "senha-do-painel.txt"
-    assert (len(senha) > 20, arquivo.stat().st_mode & 0o777) == (True, 0o600)
-    assert painel.senha_da_rede(tmp_path) == senha
-    cliente = painel.criar(cruzamento.motor, tmp_path, senha).test_client()
+def test_painel_espera_o_airflow_preparar_o_banco(tmp_path):
+    cliente = app.criar(bd.criar_motor(tmp_path / "novo.db"), tmp_path).test_client()
+    assert (cliente.get("/").status_code, (tmp_path / "novo.db").exists()) == (503, False)
+    bd.abrir(tmp_path / "novo.db")
+    assert cliente.get("/").status_code == 200
+
+
+def test_na_rede_o_painel_pede_o_login_do_airflow(cruzamento, tmp_path):
+    senhas = tmp_path / "senha.json"
+    cliente = app.criar(cruzamento.motor, tmp_path, senhas).test_client()
     rede = {"Host": "192.0.2.10:8000"}
-    for errada in (None, ("eu", ""), ("eu", senha + "x")):
+    propria = rede | {"Origin": "http://192.0.2.10:8000"}
+    assert cliente.get("/", headers=rede, auth=("admin", "")).status_code == 503
+
+    senhas.write_text('{"admin": "certa"}')
+    for errada in (None, ("admin", ""), ("admin", "outra"), ("outro", "certa"), ("", "")):
         assert cliente.get("/", headers=rede, auth=errada).status_code == 401
-        assert (
-            cliente.post(
-                "/dossie/1/envio", headers=rede | {"Origin": "http://192.0.2.10:8000"}, auth=errada
-            ).status_code
-            == 401
-        )
+        assert cliente.post("/dossie/1/envio", headers=propria, auth=errada).status_code == 401
     assert cliente.get("/static/estilo.css", headers=rede).status_code == 401
-    assert cliente.get("/", headers=rede, auth=("eu", senha)).status_code == 200
+    assert cliente.get("/", headers=rede, auth=("admin", "certa")).status_code == 200
     outro = rede | {"Origin": "http://outro-site.example"}
-    assert cliente.post("/dossie/1/envio", headers=outro, auth=("eu", senha)).status_code == 403
+    assert cliente.post("/dossie/1/envio", headers=outro, auth=("admin", "certa")).status_code == 403
 
 
 def test_pagina_de_pessoa_fisica_nao_e_fotografada(cruzamento):

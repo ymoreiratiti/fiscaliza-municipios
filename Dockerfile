@@ -1,22 +1,32 @@
-# A versão da imagem precisa ser a mesma do playwright em pyproject.toml.
-FROM mcr.microsoft.com/playwright/python:v1.66.1-noble
-
-# O Airflow fica num ambiente separado, porque exige outra versão do SQLAlchemy.
-ARG AIRFLOW=3.4.1
-RUN virtualenv -q /opt/airflow \
-    && /opt/airflow/bin/pip install --no-cache-dir "apache-airflow[postgres]==$AIRFLOW" \
-       -c "https://raw.githubusercontent.com/apache/airflow/constraints-$AIRFLOW/constraints-3.12.txt" \
-    && ln -s /opt/airflow/bin/airflow /usr/local/bin/airflow \
-    && mkdir -m 1777 /airflow
+# Uma imagem só, com o Airflow, o programa e o navegador que ele usa.
+# Não parte da imagem oficial do Airflow porque os pacotes de sistema dela conflitam com os que o navegador exige.
+FROM python:3.13-slim-trixie
 
 WORKDIR /app
 COPY pyproject.toml ./
 COPY fiscaliza ./fiscaliza
-RUN pip install --no-cache-dir .
+COPY painel ./painel
+# As versões testadas pelo Airflow valem para tudo, para o programa rodar no mesmo ambiente que ele.
+ARG VERSOES=https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.13.txt
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/navegador
+RUN pip install --no-cache-dir . -c "$VERSOES" \
+    && apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -m 1777 /airflow
 COPY dags ./dags
-COPY prefeituras.toml ./
+COPY implantacao/airflow.sh ./implantacao/
 
 # USER dá um nome a quem roda o Airflow, mesmo quando o número do usuário não existe na imagem.
-ENV HOME=/tmp USER=fiscaliza PYTHONUNBUFFERED=1 FISCALIZA_PYTHON=/usr/bin/python3
-ENTRYPOINT ["python3", "-m", "fiscaliza"]
-CMD ["resumo"]
+ENV HOME=/tmp USER=fiscaliza PYTHONUNBUFFERED=1 FISCALIZA_RAIZ=/app \
+    AIRFLOW_HOME=/airflow \
+    AIRFLOW__CORE__DAGS_FOLDER=/app/dags \
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=False \
+    AIRFLOW__CORE__LOAD_EXAMPLES=False \
+    AIRFLOW__CORE__DAG_DISCOVERY_SAFE_MODE=False \
+    AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL=60 \
+    AIRFLOW__CORE__PARALLELISM=4 \
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE=/app/dados/senha.json \
+    AIRFLOW__API__WORKERS=1 \
+    AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES=1
+CMD ["bash", "implantacao/airflow.sh"]

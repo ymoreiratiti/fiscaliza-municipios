@@ -3,6 +3,8 @@
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,72 +42,76 @@ class Resultado:
     sumidos: int = 0
 
 
-def coletar(
-    banco: Engine,
-    prefeitura: Prefeitura,
-    conjunto: str,
-    periodo: str,
-    pasta: Path,
-    completo: bool = False,
-) -> Resultado:
-    """Baixa um conjunto e grava o que mudou. `completo` confere também as páginas de detalhe."""
+def baixar_conjunto(
+    banco: Engine, prefeitura: Prefeitura, conjunto: str, periodo: str, pasta: Path, completo: bool = False
+) -> int:
+    """Baixa um conjunto do portal e guarda o original. `completo` abre de novo todas as páginas."""
     coletor = COLETORES[prefeitura.provedor]
     with Session(banco) as sessao, sessao.begin():
         fonte_id = bd.registrar_fonte(sessao, prefeitura).id
-        conhecidos = {}
-        if conjunto == "contratos" and not completo:
-            conhecidos = {
-                chave: contrato.registro.dados_json
-                for chave, contrato in _contratos_gravados(sessao, fonte_id).items()
-            }
-    gravar = {"contratos": _gravar_contratos, "servidores": _gravar_servidores}[conjunto]
-    return _executar(
+        conhecidos = {} if completo else _conhecidos(sessao, fonte_id, conjunto)
+    return _baixar(
         banco,
         fonte_id=fonte_id,
         conjunto=conjunto,
         periodo=periodo,
         pasta=pasta,
-        nome=f"{prefeitura.ibge}/{conjunto}-{periodo}",
+        nome=f"prefeituras/{prefeitura.ibge}/{conjunto}-{periodo}",
         extensao=coletor.EXTENSAO[conjunto],
         url=urljoin(prefeitura.url_base, prefeitura.paginas[conjunto]),
         baixar=lambda caminho: coletor.baixar(prefeitura, conjunto, periodo, caminho, conhecidos),
-        ler=lambda caminho: coletor.ler(prefeitura, conjunto, periodo, caminho, conhecidos),
-        gravar=lambda sessao, coleta_id, arquivo_id, registros: gravar(
-            sessao, prefeitura, fonte_id, coleta_id, arquivo_id, periodo, registros
-        ),
     )
 
 
-def coletar_sancoes(banco: Engine, lista: str, pasta: Path) -> tuple[str, Resultado | None]:
-    """Traz a lista nacional de sanções. Devolve a data dela e None se essa data já estava no banco."""
-    periodo = cgu.data_disponivel(lista)
+def gravar_conjunto(banco: Engine, prefeitura: Prefeitura, coleta_id: int, pasta: Path) -> Resultado:
+    """Lê o arquivo de uma coleta e grava no banco o que mudou."""
+    coletor = COLETORES[prefeitura.provedor]
+
+    def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
+        conhecidos = _conhecidos(sessao, coleta.fonte_id, coleta.conjunto)
+        caminho = pasta / arquivo.caminho
+        registros = _ler(coletor.ler(prefeitura, coleta.conjunto, coleta.periodo, caminho, conhecidos))
+        funcao = {"contratos": _gravar_contratos, "servidores": _gravar_servidores}[coleta.conjunto]
+        return funcao(sessao, prefeitura, coleta.fonte_id, coleta.id, arquivo.id, coleta.periodo, registros)
+
+    return _gravar(banco, coleta_id, gravar)
+
+
+def sancoes_gravadas(banco: Engine, lista: str, periodo: str) -> bool:
+    """Diz se a lista desta data já entrou no banco."""
+    with Session(banco) as sessao:
+        consulta = select(Coleta.id).filter_by(conjunto=lista, periodo=periodo, situacao="ok")
+        return sessao.scalar(consulta.limit(1)) is not None
+
+
+def baixar_sancoes(banco: Engine, lista: str, periodo: str, pasta: Path) -> int:
     with Session(banco) as sessao, sessao.begin():
         fonte_id = bd.registrar_fonte_nacional(sessao, "cgu-sancoes", cgu.URL_BASE).id
-        if sessao.scalar(
-            select(Coleta.id).filter_by(fonte_id=fonte_id, conjunto=lista, periodo=periodo, situacao="ok")
-        ):
-            return periodo, None
-    return periodo, _executar(
+    return _baixar(
         banco,
         fonte_id=fonte_id,
         conjunto=lista,
         periodo=periodo,
         pasta=pasta,
-        nome=f"nacional/{lista.lower()}-{periodo}",
+        nome=f"{lista.lower()}/{lista.lower()}-{periodo}",
         extensao=".zip",
         url=cgu.pagina(lista),
         baixar=lambda caminho: cgu.baixar(lista, periodo, caminho),
-        ler=lambda caminho: cgu.ler(lista, caminho),
-        gravar=lambda sessao, coleta_id, arquivo_id, registros: _gravar_sancoes(
-            sessao, lista, coleta_id, arquivo_id, registros
-        ),
     )
 
 
-def _executar(
-    banco: Engine, *, fonte_id, conjunto, periodo, pasta: Path, nome, extensao, url, baixar, ler, gravar
-) -> Resultado:
-    """Baixa, guarda o original e grava os dados, deixando registrado se a coleta deu certo."""
+def gravar_sancoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
+    def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
+        registros = _ler(cgu.ler(coleta.conjunto, pasta / arquivo.caminho))
+        return _gravar_sancoes(sessao, coleta.conjunto, coleta.id, arquivo.id, registros)
+
+    return _gravar(banco, coleta_id, gravar)
+
+
+def _baixar(
+    banco: Engine, *, fonte_id, conjunto, periodo, pasta: Path, nome, extensao, url, baixar: Callable
+) -> int:
+    """Guarda o arquivo como veio e devolve o número da coleta, que segue em andamento até ser gravada."""
     with Session(banco) as sessao, sessao.begin():
         coleta = Coleta(fonte_id=fonte_id, conjunto=conjunto, periodo=periodo, inicio=_agora())
         sessao.add(coleta)
@@ -113,36 +119,55 @@ def _executar(
         coleta_id = coleta.id
     caminho = pasta / f"{nome}-coleta{coleta_id}{extensao}"
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    try:
+    with _registrar_falha(banco, coleta_id):
         baixar(caminho)
         with Session(banco) as sessao, sessao.begin():
-            arquivo = ArquivoOrigem(
-                coleta_id=coleta_id,
-                url=url,
-                caminho=caminho.relative_to(pasta).as_posix(),
-                sha256=hashlib.sha256(caminho.read_bytes()).hexdigest(),
-                baixado_em=_agora(),
+            sessao.add(
+                ArquivoOrigem(
+                    coleta_id=coleta_id,
+                    url=url,
+                    caminho=caminho.relative_to(pasta).as_posix(),
+                    sha256=hashlib.sha256(caminho.read_bytes()).hexdigest(),
+                    baixado_em=_agora(),
+                )
             )
-            sessao.add(arquivo)
-            sessao.flush()
-            arquivo_id = arquivo.id
-        # Tudo ou nada: um arquivo com problema não deixa o banco pela metade.
-        with Session(banco) as sessao, sessao.begin():
-            registros = list(ler(caminho))
-            if not registros:
-                raise ValueError("A fonte não devolveu nenhum registro")
-            resultado = gravar(sessao, coleta_id, arquivo_id, registros)
-            _encerrar(sessao, coleta_id, "ok")
+    return coleta_id
+
+
+def _gravar(banco: Engine, coleta_id: int, gravar: Callable) -> Resultado:
+    # Tudo ou nada: um arquivo com problema não deixa o banco pela metade, e a etapa pode ser repetida.
+    with _registrar_falha(banco, coleta_id), Session(banco) as sessao, sessao.begin():
+        arquivo = sessao.scalars(select(ArquivoOrigem).filter_by(coleta_id=coleta_id)).one()
+        resultado = gravar(sessao, sessao.get_one(Coleta, coleta_id), arquivo)
+        _encerrar(sessao, coleta_id, "ok")
+    return resultado
+
+
+def _ler(registros: Iterable[Registro]) -> list[Registro]:
+    if not (lidos := list(registros)):
+        raise ValueError("A fonte não devolveu nenhum registro")
+    return lidos
+
+
+@contextmanager
+def _registrar_falha(banco: Engine, coleta_id: int) -> Iterator[None]:
+    try:
+        yield
     except BaseException as erro:
         with Session(banco) as sessao, sessao.begin():
             _encerrar(sessao, coleta_id, "erro", f"{type(erro).__name__}: {erro}")
         raise
-    return resultado
 
 
 def _encerrar(sessao: Session, coleta_id: int, situacao: str, erro: str | None = None) -> None:
     coleta = sessao.get_one(Coleta, coleta_id)
     coleta.situacao, coleta.erro, coleta.fim = situacao, erro, _agora()
+
+
+def _conhecidos(sessao: Session, fonte_id: int, conjunto: str) -> dict[str, dict]:
+    if conjunto != "contratos":
+        return {}
+    return {chave: c.registro.dados_json for chave, c in _contratos_gravados(sessao, fonte_id).items()}
 
 
 def _contratos_gravados(sessao: Session, fonte_id: int) -> dict[str, Contrato]:

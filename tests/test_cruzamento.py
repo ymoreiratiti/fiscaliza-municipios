@@ -94,3 +94,24 @@ def test_mudar_a_regra_cria_outra_versao(cruzamento):
     mudada = cruzar.ArquivoDeRegra(**{**REGRA.__dict__, "sql": REGRA.sql + "\n-- mudou"})
     cruzar.cruzar(cruzamento.motor, mudada)
     assert cruzamento.sql.execute("SELECT versao, ativa FROM regra").fetchall() == [(1, 0), (2, 1)]
+
+
+def test_nao_cruza_sem_todas_as_fontes(cruzamento):
+    with pytest.raises(RuntimeError, match="Falta coletar: CEIS, CNEP, contratos"):
+        cruzar.conferir_dados(cruzamento.motor, "0000000")
+
+
+def test_contratos_de_uma_cidade_nao_liberam_o_cruzamento_de_outra(cruzamento):
+    cruzamento.coletar_sancoes(sancao())
+    cruzamento.cruzar(contrato())
+    with pytest.raises(RuntimeError, match="Falta coletar: CNEP$"):
+        cruzar.conferir_dados(cruzamento.motor, "0000000")
+    with pytest.raises(RuntimeError, match="Falta coletar: CNEP, contratos$"):
+        cruzar.conferir_dados(cruzamento.motor, "1111111")
+
+
+def test_relato_da_regra_traz_o_link_de_cada_fonte(cruzamento):
+    cruzamento.coletar_sancoes(sancao())
+    texto = "\n".join(cruzar.relatar(cruzamento.motor, cruzamento.cruzar(contrato())))
+    assert "1 indícios a verificar, 1 novos" in texto
+    assert "https://exemplo.invalid/contrato/1" in texto

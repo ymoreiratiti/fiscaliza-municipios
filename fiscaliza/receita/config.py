@@ -16,8 +16,6 @@ class Config:
     webdav: str = _env("RECEITA_WEBDAV", "https://arquivos.receitafederal.gov.br/public.php/webdav")
     token: str = _env("RECEITA_TOKEN", "YggdBLfdninEJX9")
     memoria: str = _env("DUCKDB_MEMORIA", "2GB")
-    # A Receita limita cada conexão a cerca de 0,8 MB/s.
-    downloads: int = field(default_factory=lambda: int(os.environ.get("RECEITA_DOWNLOADS") or 4))
 
     @property
     def pagina_da_fonte(self) -> str:

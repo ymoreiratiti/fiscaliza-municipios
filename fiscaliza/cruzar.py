@@ -8,14 +8,17 @@ contagem de não avaliados e não vira indício. O SQL pode usar a função nome
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Engine, delete, func, insert, select
+from sqlalchemy import Engine, case, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
-from fiscaliza.modelos import Evidencia, Execucao, Indicio, Regra
+from fiscaliza.coletores import cgu
+from fiscaliza.formatos import reais
+from fiscaliza.modelos import Coleta, Evidencia, Execucao, Fonte, Indicio, RegistroBruto, Regra
 
 PASTA = Path(__file__).with_name("regras")
 COLUNAS = ["chave", "prefeitura_ibge", "pessoa_id", "resumo", "valor_centavos", "confianca", "evidencias"]
@@ -37,6 +40,16 @@ class Cruzamento:
     achados: int
     novos: int
     nao_avaliados: int
+
+
+def conferir_dados(banco: Engine, ibge: str) -> None:
+    """Sem todas as fontes, as regras não achariam nada e pareceria que está tudo certo."""
+    da_prefeitura = or_(Fonte.prefeitura_ibge == ibge, Fonte.prefeitura_ibge.is_(None))
+    consulta = select(Coleta.conjunto).join(Fonte).where(Coleta.situacao == "ok", da_prefeitura)
+    with Session(banco) as sessao:
+        coletadas = set(sessao.scalars(consulta))
+    if faltam := {"contratos", *cgu.LISTAS} - coletadas:
+        raise RuntimeError(f"Falta coletar: {', '.join(sorted(faltam))}")
 
 
 def carregar(pasta: Path = PASTA) -> list[ArquivoDeRegra]:
@@ -86,6 +99,22 @@ def cruzar(banco: Engine, regra: ArquivoDeRegra) -> Cruzamento:
         execucao.nao_avaliados = len(linhas) - achados
         execucao.fim = _agora()
         return Cruzamento(regra, execucao.id, achados, novos, execucao.nao_avaliados)
+
+
+def relatar(banco: Engine, cruzamento: Cruzamento) -> Iterator[str]:
+    """Linhas de texto com os indícios encontrados e os links de onde conferir."""
+    c = cruzamento
+    yield f"{c.regra.titulo}: {c.achados} indícios a verificar, {c.novos} novos"
+    yield f"Sem dados para avaliar: {c.nao_avaliados}"
+    yield f"Atenção: {c.regra.ressalva}"
+    ordem = case({"alta": 0, "media": 1}, value=Indicio.confianca, else_=2)
+    with Session(banco) as sessao:
+        indicios = select(Indicio).filter_by(ultima_execucao_id=c.execucao_id).order_by(ordem, Indicio.chave)
+        for indicio in sessao.scalars(indicios):
+            yield f"[{indicio.confianca}] {indicio.resumo} Valor: {reais(indicio.valor_centavos)}"
+            fontes = select(RegistroBruto).join(Evidencia).where(Evidencia.indicio_id == indicio.id)
+            for fonte in sessao.scalars(fontes.order_by(RegistroBruto.id)):
+                yield f"  {fonte.url_fonte}" + (f" ({fonte.consulta})" if fonte.consulta else "")
 
 
 def _versao_atual(sessao: Session, regra: ArquivoDeRegra) -> Regra:

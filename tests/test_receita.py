@@ -111,15 +111,12 @@ def gerar(tmp_path, zips):
     config = Config(pasta=tmp_path)
 
     def f(mes="2026-11"):
-        for nome, conteudo in zips.items():
-            (tmp_path / nome).write_bytes(conteudo)
-        return gerar_base(
-            config,
-            mes,
-            {n: Arquivo(n, len(b), "") for n, b in zips.items()},
-            [tmp_path / n for n in reversed(zips)],
-            lambda _: None,
-        )
+        pasta = modulo_carga.pasta_dos_zips(tmp_path, mes)
+        pasta.mkdir(parents=True, exist_ok=True)
+        arquivos = {n: Arquivo(n, len(b), "", '"v1"') for n, b in reversed(zips.items())}
+        for nome in arquivos:
+            (pasta / nome).write_bytes(zips[nome])
+        return gerar_base(config, mes, arquivos)
 
     f.config = config
     return f
@@ -167,23 +164,19 @@ def test_linha_rejeitada_e_contada(gerar, zips, monkeypatch):
     assert consultar(gerar(), "SELECT sum(rejeitadas)::INT FROM arquivos") == [(1,)]
 
 
-def test_carga_ruim_mantem_a_base_anterior(gerar, zips):
-    boa = gerar()
+def test_carga_ruim_nao_deixa_restos(gerar, zips):
     zips["Socios3.zip"] = criar_zip("Socios3", linha("so", "tres", "campos"))
     with pytest.raises(ErroNaCarga, match="1 linhas"):
         gerar("2026-12")
-    zips["Socios3.zip"] = zips["Cnaes.zip"][:-30]
-    with pytest.raises(ErroNaCarga, match="corrompido"):
-        gerar("2026-12")
-    assert base_atual(gerar.config.pasta) == boa
-    assert not list(gerar.config.pasta.glob("carga*"))
+    assert not list(gerar.config.pasta.glob("c*.duckdb*"))
 
 
 class ReceitaFalsa:
-    """WebDAV mínimo, que derruba a conexão uma vez no meio do primeiro download."""
+    """WebDAV mínimo. `quedas` são os bytes entregues antes de cada queda de conexão."""
 
     def __init__(self, zips, meses):
-        self.zips, self.meses, self.caiu, self.ranges = zips, meses, False, []
+        self.zips, self.meses, self.etag, self.quedas, self.ranges = dict(zips), meses, '"v1"', [], []
+        self.aceita_range = True
 
     def __call__(self, pedido: httpx.Request) -> httpx.Response:
         partes = [p for p in pedido.url.path.removeprefix("/public.php/webdav").split("/") if p]
@@ -192,19 +185,17 @@ class ReceitaFalsa:
             itens = "".join(
                 f"<d:response><d:href>/public.php/webdav/{'/'.join([*partes, n])}</d:href>"
                 f"<d:propstat><d:prop><d:getcontentlength>{len(self.zips.get(n, b''))}</d:getcontentlength>"
-                "</d:prop></d:propstat></d:response>"
+                f"<d:getetag>{self.etag}</d:getetag></d:prop></d:propstat></d:response>"
                 for n in ["", *nomes]
             )
             return httpx.Response(207, text=f'<d:multistatus xmlns:d="DAV:">{itens}</d:multistatus>')
-        dados = self.zips[partes[1]]
+        dados, status = self.zips[partes[1]], 200
         alcance = pedido.headers.get("range")
         self.ranges.append(alcance)
-        if not self.caiu:
-            self.caiu = True
-            return httpx.Response(200, stream=Quebrado(dados[:50]))
-        if alcance:
-            return httpx.Response(206, content=dados[int(alcance[6:-1]) :])
-        return httpx.Response(200, content=dados)
+        if alcance and self.aceita_range and pedido.headers["if-range"] == self.etag:
+            dados, status = dados[int(alcance[6:-1]) :], 206
+        corpo = Quebrado(dados[: self.quedas.pop(0)]) if self.quedas else httpx.ByteStream(dados)
+        return httpx.Response(status, stream=corpo, headers={"etag": self.etag})
 
 
 class Quebrado(httpx.SyncByteStream):
@@ -216,36 +207,112 @@ class Quebrado(httpx.SyncByteStream):
         raise httpx.ReadError("caiu")
 
 
-def test_fonte_ignora_mes_incompleto_e_retoma_download(tmp_path, zips):
-    falsa = ReceitaFalsa(zips, {"2026-11": list(ZIPS), "2026-12": list(ZIPS)[:5]})
-    r = Receita(Config(tmp_path), httpx.MockTransport(falsa), espera=0)
-    assert r.meses() == ["2026-12", "2026-11"]
-    assert r.mes_completo_mais_novo() == "2026-11"
-    arquivo = r.arquivos("2026-11")["Cnaes.zip"]
-    r.baixar("2026-11", arquivo, tmp_path / "Cnaes.zip", lambda _: None)
-    assert (tmp_path / "Cnaes.zip").read_bytes() == zips["Cnaes.zip"]
-    assert falsa.ranges == [None, "bytes=50-"]
+@pytest.fixture
+def receita(tmp_path, zips):
+    """Receita simulada. `baixar` é uma tentativa do Airflow, num processo novo a cada vez."""
+
+    class Ambiente:
+        falsa = ReceitaFalsa(zips, {"2026-11": list(ZIPS), "2026-12": list(ZIPS)[:5]})
+        pasta = tmp_path
+
+        def nova(self):
+            return Receita(Config(tmp_path), httpx.MockTransport(self.falsa))
+
+        def listar(self):
+            return self.nova().arquivos("2026-11")["Cnaes.zip"]
+
+        def baixar(self, arquivo):
+            self.nova().baixar("2026-11", arquivo, tmp_path / arquivo.nome)
+            return (tmp_path / arquivo.nome).read_bytes()
+
+    return Ambiente()
+
+
+def test_fonte_ignora_mes_incompleto(receita):
+    assert receita.nova().meses() == ["2026-12", "2026-11"]
+    assert receita.nova().mes_completo_mais_novo() == "2026-11"
+
+
+def test_download_continua_de_onde_parou_em_outra_tentativa(receita, zips):
+    arquivo = receita.listar()
+    receita.falsa.quedas = [50, 30]
+    for parou in (50, 80):
+        with pytest.raises(ErroNaFonte, match=f"parou em {parou} de"):
+            receita.baixar(arquivo)
+    assert receita.baixar(arquivo) == zips["Cnaes.zip"]
+    assert receita.falsa.ranges == [None, "bytes=50-", "bytes=80-"]
+    receita.baixar(arquivo)
+    assert len(receita.falsa.ranges) == 3, "arquivo completo não é baixado de novo"
+    assert not list(receita.pasta.glob("*.part"))
+
+
+def test_download_recomeca_se_o_servidor_ignora_a_retomada(receita, zips):
+    arquivo = receita.listar()
+    receita.falsa.quedas, receita.falsa.aceita_range = [50], False
+    with pytest.raises(ErroNaFonte):
+        receita.baixar(arquivo)
+    assert receita.baixar(arquivo) == zips["Cnaes.zip"]
+
+
+def test_arquivo_trocado_na_receita_nao_mistura_versoes(receita):
+    antigo = receita.listar()
+    receita.falsa.quedas = [50]
+    with pytest.raises(ErroNaFonte):
+        receita.baixar(antigo)
+    receita.falsa.zips["Cnaes.zip"] = novo = criar_zip("Cnaes", "outro conteúdo")
+    receita.falsa.etag = '"v2"'
+    with pytest.raises(ErroNaFonte, match="mudou na Receita"):
+        receita.baixar(antigo)
+    # O pedaço antigo com o resto do novo não passa na conferência, e a tentativa seguinte começa do zero.
+    receita.baixar(receita.listar())
+    with pytest.raises(ErroNaCarga, match="corrompido"):
+        modulo_carga.conferir_zip(receita.pasta / "Cnaes.zip")
+    assert receita.baixar(receita.listar()) == novo
+
+
+def test_tamanho_diferente_do_anunciado_e_recusado(receita, zips):
+    arquivo = receita.listar()
+    for conteudo in (zips["Cnaes.zip"][:-1], zips["Cnaes.zip"] + b"x"):
+        receita.falsa.zips["Cnaes.zip"] = conteudo
+        with pytest.raises(ErroNaFonte, match="vieram"):
+            receita.baixar(arquivo)
+        for resto in receita.pasta.glob("*.part"):
+            resto.unlink()
+
+
+def test_falha_ao_listar_vira_erro_claro(tmp_path):
+    for resposta in (httpx.Response(503), httpx.Response(207, text="<html>")):
+        fonte = Receita(Config(tmp_path), httpx.MockTransport(lambda _, r=resposta: r))
+        with pytest.raises(ErroNaFonte, match="listar"):
+            fonte.meses()
 
 
 def test_carga_incompleta_e_recusada(tmp_path):
     with pytest.raises(ErroNaFonte, match="incompleta"):
-        gerar_base(Config(pasta=tmp_path), "2026-11", {}, [], lambda _: None)
+        gerar_base(Config(pasta=tmp_path), "2026-11", {})
 
 
-def test_baixar_e_gerar_em_duas_etapas(tmp_path, zips, monkeypatch):
-    falsa = ReceitaFalsa(zips, {"2026-11": list(ZIPS)})
-    falsa.caiu = True
-    monkeypatch.setattr(modulo_carga, "Receita", lambda c: Receita(c, httpx.MockTransport(falsa), espera=0))
-    config = Config(tmp_path)
+def test_base_nova_so_entra_em_uso_na_troca(gerar):
+    pasta = gerar.config.pasta
+    velha = gerar("2026-10")
+    modulo_carga.trocar_base(gerar.config, "2026-10", velha.name)
+    nova = gerar("2026-11")
+    zips = modulo_carga.pasta_dos_zips(pasta, "2026-11")
+    assert zips.exists()
+    assert (base_atual(pasta), modulo_carga.mes_carregado(pasta)) == (velha, "2026-10")
+    modulo_carga.trocar_base(gerar.config, "2026-11", nova.name)
+    assert (base_atual(pasta), modulo_carga.mes_carregado(pasta)) == (nova, "2026-11")
+    assert not velha.exists() and not zips.exists()
+    with pytest.raises(ErroNaCarga):
+        modulo_carga.trocar_base(gerar.config, "2026-12", "cnpj-2026-12-x.duckdb")
+    assert base_atual(pasta) == nova
 
-    def etapa(**opcoes):
-        falsa.ranges.clear()
-        return modulo_carga.atualizar(config, avisar=lambda _: None, **opcoes), len(falsa.ranges)
 
-    assert etapa(so_baixar=True) == (None, len(ZIPS))
-    assert base_atual(tmp_path) is None
-    base, downloads = etapa()
-    assert (base_atual(tmp_path), downloads) == (base, 0)
-    assert not (tmp_path / "zips/2026-11").exists()
-    # Com o mês já carregado, nenhuma das duas baixa de novo.
-    assert etapa(so_baixar=True) == etapa() == (base, 0)
+def test_zip_corrompido_e_apagado_para_baixar_de_novo(tmp_path, zips):
+    bom, ruim = tmp_path / "bom.zip", tmp_path / "ruim.zip"
+    bom.write_bytes(zips["Cnaes.zip"])
+    ruim.write_bytes(zips["Cnaes.zip"][:-30])
+    modulo_carga.conferir_zip(bom)
+    with pytest.raises(ErroNaCarga, match="corrompido"):
+        modulo_carga.conferir_zip(ruim)
+    assert bom.exists() and not ruim.exists()

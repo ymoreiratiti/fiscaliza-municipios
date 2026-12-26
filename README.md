@@ -1,11 +1,64 @@
 # fiscaliza-municipios
 
-Coleta dados de transparência de prefeituras, guarda num banco SQLite local e prepara o cruzamento em
-busca de inconsistências.
+Coleta dados de transparência de prefeituras, guarda num banco SQLite local e cruza tudo em busca de
+inconsistências. O Apache Airflow executa e mostra todas as etapas.
 
 > **Aviso:** os resultados são indícios a verificar, não prova nem acusação. Os dados podem ter erros, atrasos e pessoas
 > com o mesmo nome. O projeto é independente, sem vínculo com órgãos públicos, e não oferece garantia nem aconselhamento
 > jurídico. Quem usa responde pelo uso e pelo que publicar. Leia o [aviso legal](AVISO.md).
+
+## Ligar e acessar
+
+Com Docker e Docker Compose instalados, na pasta do projeto:
+
+```sh
+docker compose up -d --build
+```
+
+| Tela | Endereço | Para quê |
+| --- | --- | --- |
+| Airflow | <http://localhost:8080> | Acompanhar, disparar e repetir as coletas e os cruzamentos |
+| Painel | <http://localhost:8000> | Revisar os indícios e gerar o dossiê |
+
+As duas telas usam o mesmo login. O usuário é `admin`, e a senha é criada na primeira vez que o Airflow liga, diferente em
+cada instalação. Para ver a senha:
+
+```sh
+cat dados/senha.json
+```
+
+A saída tem este formato, e a senha é o texto depois dos dois pontos, sem as aspas:
+
+```json
+{"admin": "a-senha-aparece-aqui"}
+```
+
+Se o arquivo ainda não existe, o Airflow está ligando. Espere um minuto e tente de novo. Se continuar assim, veja o motivo
+com `docker compose logs airflow`. Para trocar a senha, apague `dados/senha.json` e rode
+`docker compose restart airflow`.
+
+**De outro computador da rede:** por padrão, só o computador onde o programa roda abre as telas. Para liberar na rede de
+casa, crie o arquivo `.env` com a linha abaixo, rode `docker compose up -d` e troque `localhost` pelo IP da máquina, como
+em `http://192.168.0.10:8080`.
+
+```sh
+FISCALIZA_ENDERECO=0.0.0.0
+```
+
+Não redirecione essas portas no roteador nem use assim numa rede com estranhos, porque a conexão não é cifrada.
+
+## O que a máquina precisa
+
+- **Memória:** 6 GB. Parado, o conjunto usa cerca de 1 GB. A carga da Receita usa mais 2,2 GB, e a coleta abre um
+  navegador.
+- **Disco:** 80 GB. A imagem ocupa cerca de 2 GB e a base da Receita, 10 GB. Durante a carga mensal, a base nova e os
+  arquivos baixados pedem 45 GB livres.
+- **LXC do Proxmox:** ligue `nesting` e `keyctl` em **Opções > Recursos**, sem os quais o Docker não funciona.
+- **Pasta `dados/`:** precisa pertencer ao usuário que roda o programa, que é o 1000. Se você instalar como root, rode
+  `chown 1000:1000 dados` antes de ligar.
+
+Para atualizar, rode `git pull` e `docker compose up -d --build --remove-orphans`. Para a cópia de segurança, basta a pasta
+`dados/`. Ela contém dados pessoais, então guarde num lugar seguro.
 
 ## O que já funciona
 
@@ -21,79 +74,54 @@ busca de inconsistências.
 
 O resultado aparece num painel com senha, que roda na sua máquina. Nada é publicado na internet.
 
-## Como usar
-
-```sh
-docker compose up -d --build
-```
-
-Isso liga o painel, em <http://localhost:8000>, e o [Airflow](https://airflow.apache.org), em <http://localhost:8080>. As
-coletas começam sozinhas e se repetem toda semana. Cada instalação cria as próprias senhas na primeira vez:
-
-```sh
-cat dados/senha-do-painel.txt   # painel, com qualquer nome de usuário
-docker compose exec airflow cat /airflow/simple_auth_manager_passwords.json.generated   # Airflow, usuário admin
-```
-
-Só este computador acessa as duas telas. Para deixar rodando num servidor de casa e abrir de outros computadores da rede,
-veja [Instalar numa LXC com Debian 13](implantacao/debian/README.md). O conjunto usa cerca de 1,5 GB de memória parado.
-
 ## O que o Airflow roda
 
-As DAGs ficam em `dags/coletas.py`. Cada tarefa chama um comando do programa.
+Tudo o que baixa, grava ou cruza dados é uma tarefa do Airflow, e não há outra forma de executar. As coletas começam
+sozinhas na primeira vez e se repetem toda semana.
 
-| DAG | Quando | O que faz |
+| DAG | Quando | Etapas |
 | --- | --- | --- |
-| Uma por prefeitura | Segunda, 4h | Traz os contratos do ano e a última folha publicada |
-| Empresas e pessoas punidas | Segunda, 3h | Traz as listas CEIS e CNEP |
-| Base de CNPJ da Receita Federal | Domingo, 1h | Baixa o mês novo, se já estiver completo, e gera a base |
-| Cruzamento dos dados | Quando chega dado novo | Executa as regras |
+| Uma por prefeitura, como Canoas/RS (4304606) | Segunda, 4h | Contratos, folha, listas de punidos, regras e resumo |
+| Base de CNPJ da Receita Federal | Domingo, 1h | Escolhe o mês, baixa cada arquivo, gera a base e a põe em uso |
+| Preparar o banco | Sempre que o Airflow liga | Cria o banco ou atualiza as tabelas |
 
-Os horários são de Brasília. Uma tarefa que falha é tentada mais duas vezes. O SQLite aceita uma gravação por vez, então
-as tarefas que usam o banco passam pelo pool `banco`, que tem uma vaga só. Uma prefeitura nova em `prefeituras.toml`
-ganha a DAG dela, sem mexer no código, depois de `docker compose restart`.
+Os horários são de Brasília. Uma tarefa que falha é tentada de novo sozinha, com espera entre as tentativas, e fica
+vermelha se não der certo. Para ver o motivo, clique nela e abra os logs. Para repetir só o que falhou, use **Clear** na
+tarefa. Rodar de novo não duplica dados.
 
-A primeira carga da Receita começa junto com as coletas. São 8 GB de download, que levam cerca de uma hora, e a máquina
-precisa de 45 GB livres durante a carga. Para deixar para depois, desligue essa DAG na tela do Airflow.
+**Disparar na hora:** abra a DAG e clique em **Trigger**. O formulário aceita opções, e em branco vale o mais recente:
 
-## Rodar à mão
+| DAG | Opção | Efeito |
+| --- | --- | --- |
+| Prefeitura | Ano dos contratos | Traz os contratos numerados naquele ano |
+| Prefeitura | Mês da folha | Traz a folha de servidores daquele mês |
+| Prefeitura | Coleta completa | Abre de novo a página de todos os contratos |
+| Receita | Mês da base | Carrega aquele mês |
+| Receita | Refazer | Gera a base de novo, mesmo com o mês já carregado |
 
-O comando `atualizar` faz tudo na ordem certa, sem o Airflow: `coletar`, `sancoes`, `cruzar` e `resumo`.
+A primeira coleta de um ano de contratos leva de 15 a 20 minutos, porque o programa abre a página de cada um com uma pausa
+de um segundo, para não sobrecarregar o portal. A primeira carga da Receita são 8 GB de download, que levam cerca de uma
+hora, e a máquina precisa de 45 GB livres durante a carga. Para deixar para depois, desligue essa DAG na tela do Airflow.
 
-```sh
-docker compose run --rm app atualizar 4304606
-```
+O Docker Compose liga três serviços: `airflow`, com a tela, o agendador e o leitor de DAGs; `airflow-banco`, um PostgreSQL
+que guarda só o histórico das execuções; e `painel`.
 
-`4304606` é o código do IBGE de Canoas. Sem `--ano` e `--mes`, usa o ano mais recente com contratos e o último mês com
-folha publicada. Se uma etapa falha, ele para e diz qual. Rodar de novo não duplica dados.
+## Onde ficam os dados
 
-O `atualizar` não inclui a base da Receita, que tem o comando `receita`. Cada etapa também é um comando separado, útil para
-trazer outros períodos:
+Tudo fica em `dados/`, com uma pasta por origem:
 
-```sh
-docker compose run --rm app coletar 4304606 --ano 2025 --mes 2025-12
-docker compose run --rm app cruzar
-```
+| Pasta | O que tem |
+| --- | --- |
+| `fiscaliza.db` | Banco principal, com o que foi coletado, os indícios e as suas decisões |
+| `prefeituras/<código do IBGE>/` | Arquivos originais de cada portal |
+| `ceis/` e `cnep/` | Listas de punidos da CGU, como vieram |
+| `receita-federal/` | Base de CNPJ e, durante a carga, os zips |
+| `dossies/` | PDFs gerados no painel |
 
-Em `coletar`, `--ano` traz os contratos numerados naquele ano e `--mes`, a folha de servidores. Use um ou os dois.
-A folha sai em segundos. A primeira coleta de um ano de contratos leva cerca de 15 a 20 minutos, porque o programa abre a página
-de cada um com uma pausa de um segundo, para não sobrecarregar o portal.
+A [documentação dos dados](docs/dados.md) descreve as pastas, os dois bancos e o modelo entidade-relacionamento.
 
-Sem Docker, com Python 3.12 ou mais novo:
-
-```sh
-pip install -e ".[dev]"
-playwright install chromium
-python -m fiscaliza atualizar 4304606
-pytest
-```
-
-A [documentação dos dados](docs/dados.md) descreve as pastas, os dois bancos e o modelo entidade-relacionamento. Tudo
-fica em `dados/`: o banco `fiscaliza.db` e os arquivos originais, em
-`originais/<código do IBGE>/` para cada prefeitura (Canoas é `4304606`) e `originais/nacional/` para as listas
-da CGU. A base da Receita fica em `receita/`, num arquivo DuckDB com o mês no nome, e os sócios vêm com o CPF já
-mascarado pela Receita. A pasta não vai para o Git, porque
-contém dados pessoais. Os arquivos originais podem trazer CPF inteiro. No banco, o CPF entra mascarado.
+A pasta não vai para o Git, porque contém dados pessoais. Os arquivos originais podem trazer CPF inteiro. No banco, o CPF
+entra mascarado, e os sócios já vêm mascarados pela Receita.
 
 ## O que muda a cada coleta
 
@@ -102,7 +130,7 @@ contratos novos ou alterados. A versão anterior fica guardada em `contrato_vers
 recebe a data em `contrato.sumiu_em`. A folha do mês é baixada inteira, mas só é regravada se mudou.
 
 Uma mudança que aparece só na página do contrato, como um anexo novo, não é percebida pela lista. Para
-conferir todas as páginas, use `--completo` de tempos em tempos, por exemplo uma vez por mês.
+conferir todas as páginas, dispare a DAG com **Coleta completa** de tempos em tempos, por exemplo uma vez por mês.
 
 ## Fonte de cada informação
 
@@ -121,14 +149,11 @@ preencher. Um indício só entra no dossiê se for aprovado.
 A página da CGU não é fotografada, porque bloqueia acesso automático. O anexo traz os dados da lista oficial. A
 página de contrato com pessoa física também não, porque mostra o CPF inteiro.
 
-Não exponha o painel na internet. Aberto sem Docker, ele só atende este computador e não pede senha. Para atender a rede,
-com `--endereco 0.0.0.0`, ele cria uma senha em `dados/senha-do-painel.txt`.
-
 ## Regras
 
 Cada regra é um arquivo SQL em `fiscaliza/regras/`. As primeiras linhas trazem `titulo`, `fundamento` e
 `ressalva`, e a consulta devolve as colunas descritas em `fiscaliza/cruzar.py`. Para incluir uma regra,
-acrescente um arquivo. Se uma regra muda, ela vira outra versão e seus indícios precisam de nova revisão.
+acrescente um arquivo e rode `docker compose up -d --build`. Ela vira uma tarefa a mais na DAG. Se uma regra muda, ela vira outra versão e seus indícios precisam de nova revisão.
 
 A confiança diz o quanto os dados sustentam o indício, não a gravidade dele. Em `empresa-punida-contratada`:
 
@@ -140,16 +165,34 @@ A confiança diz o quanto os dados sustentam o indício, não a gravidade dele. 
 Punições restritas a outro órgão ou município não entram, porque não impedem o contrato. As listas da CGU
 trazem só o que está vigente no dia. Uma punição que terminou antes da primeira coleta não é vista.
 
-## Mudar o banco
+## Mexer no código
 
-As tabelas são classes do SQLAlchemy em `fiscaliza/modelos.py`, e cada mudança é uma migration do Alembic
-em `fiscaliza/migracoes/versions/`. O programa aplica as migrations pendentes sempre que abre o banco.
-
-Para mudar uma tabela, altere a classe, gere a migration a partir de um banco atualizado e refaça os diagramas:
+O ambiente de desenvolvimento usa as mesmas versões da imagem, com Python 3.13:
 
 ```sh
-python -m fiscaliza resumo
-alembic revision --autogenerate --rev-id 0005 -m "o que mudou"
+pip install -e ".[dev]" -c https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.13.txt
+playwright install chromium
+pytest
+```
+
+| Pasta | O que tem |
+| --- | --- |
+| `dags/` | As DAGs: uma por prefeitura, em `dags/prefeituras/`, a da Receita e a que prepara o banco |
+| `fiscaliza/` | O trabalho de cada tarefa: conectores, regras, banco e o molde das prefeituras |
+| `painel/` | As telas de revisão e o dossiê |
+
+O painel lê as coletas e os cruzamentos no mesmo banco SQLite, e grava só as suas decisões, em tabelas que as DAGs não mudam.
+
+Baixar e gravar são tarefas separadas: a primeira guarda o arquivo original, e a segunda pode ser repetida a partir dele. Para usar
+uma mudança, rode `docker compose up -d --build`.
+
+As tabelas são classes do SQLAlchemy em `fiscaliza/modelos.py`, e cada mudança é uma migration do Alembic em
+`fiscaliza/migracoes/versions/`, aplicada pela DAG **Preparar o banco**. Para mudar uma tabela, altere a classe, gere a
+migration a partir de um banco atualizado e refaça os diagramas:
+
+```sh
+alembic upgrade head
+alembic revision --autogenerate --rev-id 0006 -m "o que mudou"
 python docs/gerar_diagramas.py
 ```
 
@@ -157,9 +200,34 @@ Leia o arquivo gerado antes de usar. O Alembic não percebe mudanças em views n
 
 ## Como incluir uma prefeitura
 
-Se o portal for de um provedor já atendido, acrescente uma entrada em `prefeituras.toml`, com o código do IBGE. Os nomes das
-páginas podem variar. Se for de outro provedor, crie um módulo em `fiscaliza/coletores/` com as funções
-descritas em `fiscaliza/coletores/__init__.py`.
+Cada prefeitura é um arquivo Python em `dags/prefeituras/`, com agenda, histórico e falhas próprios no Airflow. Se o portal
+for de um provedor já atendido, copie `dags/prefeituras/canoas_4304606.py` e troque os dados:
+
+```python
+"""Cidade Exemplo/RS, portal da Ábaco."""
+
+from fiscaliza.prefeituras import prefeitura_abaco
+
+dag = prefeitura_abaco(
+    ibge="0000000",  # código do IBGE, com 7 dígitos
+    nome="Cidade Exemplo",
+    uf="RS",
+    cnpj="00000000000000",  # CNPJ da prefeitura, só números
+    url="https://transparencia.exemplo.rs.gov.br/transparencia/servlet/",
+    agenda="0 5 * * 1",  # segunda-feira, às 5h de Brasília
+)
+```
+
+A DAG aparece no Airflow em cerca de um minuto, sem reiniciar nada, e o painel e os cruzamentos passam a incluir a cidade
+depois da primeira coleta. Se os nomes das páginas forem outros, informe `pagina_contratos` e `pagina_servidores`.
+
+**Provedor novo:**
+
+1. Crie um módulo em `fiscaliza/coletores/` com as funções descritas em `fiscaliza/coletores/__init__.py`, e inclua-o lá e em
+   `fiscaliza/cadastro.py`.
+2. Crie a função `prefeitura_<provedor>` em `fiscaliza/prefeituras.py`.
+3. Crie um portal simulado em `tests/portais/`. Todos os conectores passam pelos mesmos testes, em
+   `tests/test_conectores.py`, e o provedor novo é cobrado assim que entra na lista.
 
 ## Licença
 

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 from sqlalchemy import Connection, Engine, create_engine, event, inspect, select
 from sqlalchemy.orm import Session
@@ -14,10 +16,14 @@ from fiscaliza.modelos import Fonte, Provedor
 from fiscaliza.modelos import Prefeitura as PrefeituraNoBanco
 from fiscaliza.normalizar import nome_busca
 
+# O SQLite aceita uma gravação por vez. Tarefas simultâneas esperam até este limite, em segundos.
+ESPERA_S = 300
 
-def criar_motor(caminho: Path, chaves_estrangeiras: bool = True) -> Engine:
+
+def criar_motor(caminho: Path, chaves_estrangeiras: bool = True, gravacao: bool = False) -> Engine:
+    """Com `gravacao`, cada transação já começa reservando o banco, e quem chega depois espera a vez."""
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    motor = create_engine(f"sqlite:///{caminho}")
+    motor = create_engine(f"sqlite:///{caminho}", connect_args={"timeout": ESPERA_S})
 
     # O sqlite3 do Python não abre transação antes de CREATE ou ALTER. Com o BEGIN explícito, uma
     # migration que falha no meio é desfeita por inteiro.
@@ -32,7 +38,7 @@ def criar_motor(caminho: Path, chaves_estrangeiras: bool = True) -> Engine:
 
     @event.listens_for(motor, "begin")
     def _ao_iniciar(conexao) -> None:
-        conexao.exec_driver_sql("BEGIN")
+        conexao.exec_driver_sql("BEGIN IMMEDIATE" if gravacao else "BEGIN")
 
     return motor
 
@@ -40,7 +46,16 @@ def criar_motor(caminho: Path, chaves_estrangeiras: bool = True) -> Engine:
 def abrir(caminho: Path) -> Engine:
     """Abre o banco, criando ou atualizando as tabelas se for preciso."""
     _atualizar_esquema(caminho)
-    return criar_motor(caminho)
+    return criar_motor(caminho, gravacao=True)
+
+
+def pronto(motor: Engine) -> bool:
+    """Diz se as tabelas existem e estão na versão deste programa, sem criar nem alterar nada."""
+    if not Path(motor.url.database).exists():
+        return False
+    with motor.connect() as conexao:
+        atual = MigrationContext.configure(conexao).get_current_revision()
+        return atual == ScriptDirectory.from_config(configuracao(conexao)).get_current_head()
 
 
 def configuracao(conexao: Connection) -> Config:
@@ -52,7 +67,7 @@ def configuracao(conexao: Connection) -> Config:
 
 def _atualizar_esquema(caminho: Path) -> None:
     # Recriar uma tabela referenciada por outras exige chaves desligadas; a conferência vem no fim.
-    motor = criar_motor(caminho, chaves_estrangeiras=False)
+    motor = criar_motor(caminho, chaves_estrangeiras=False, gravacao=True)
     try:
         with motor.begin() as conexao:
             tabelas = inspect(conexao).get_table_names()

@@ -1,12 +1,9 @@
-import html
-import io
 import json
 import sqlite3
 import zipfile
-from pathlib import Path
 
 import pytest
-import xlwt
+from portais.abaco import pagina_detalhe, planilha
 
 from fiscaliza import banco as bd
 from fiscaliza import cadastro, carga
@@ -16,7 +13,7 @@ from fiscaliza.coletores.registro import LayoutInesperado
 
 SERVIDOR = ["Pessoa Fictícia", "Analista", "Carreira", "Fazenda", 100.1, 200.2, 1.0, 2.0, 150.3, 0.0]
 PREFEITURA = cadastro.Prefeitura(
-    "0000000", "Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/",
+    "0000000", "Teste", "RS", "00000000000000", "abaco", "https://exemplo.invalid/t/",
     {"contratos": "wmcontratos", "servidores": "wmservidores?0"},
 )  # fmt: skip
 
@@ -27,28 +24,6 @@ def contrato(id_="6", numero="0001/2026", documento="12345678000195", **outros):
         "credor": "Padaria São José LTDA", "objeto": "PÃES", "valor": "1.234,56", "situacao": "Ativo",
         "documento": documento, **outros,
     }  # fmt: skip
-
-
-def planilha(colunas, linhas) -> bytes:
-    livro = xlwt.Workbook()
-    folha = livro.add_sheet("Sheet0")
-    for i, linha in enumerate([colunas, [""] * len(colunas), *linhas]):
-        for j, valor in enumerate(linha):
-            folha.write(i, j, valor)
-    saida = io.BytesIO()
-    livro.save(saida)
-    return saida.getvalue()
-
-
-def pagina_detalhe(c) -> str:
-    campos = {
-        "CONTRATONMRANO": c["numero"],
-        "CONTRATOFORNECEDORCNPJ": c["documento"],
-        "CONTRATOFORNECEDORNOME": c["credor"],
-    }
-    spans = "".join(f'<span id="span_v{k}">{html.escape(v)}</span>' for k, v in campos.items())
-    anexos = html.escape(json.dumps([["9", "CONTRATO", "/PublicTempStorage/1.pdf"]]))
-    return f'{spans}<input type="hidden" name="GridanexoContainerDataV" value=\'{anexos}\'/>'
 
 
 @pytest.fixture
@@ -83,13 +58,16 @@ def ambiente(tmp_path, monkeypatch):
     # Os testes conferem o banco por fora do ORM.
     banco = sqlite3.connect(tmp_path / "t.db")
     banco.row_factory = sqlite3.Row
-    yield (
-        banco,
-        portal,
-        lambda conjunto, periodo="2026", completo=False: carga.coletar(
-            motor, PREFEITURA, conjunto, periodo, tmp_path, completo
-        ),
-    )
+
+    def coletar(conjunto, periodo="2026", completo=False):
+        coleta_id = carga.baixar_conjunto(motor, PREFEITURA, conjunto, periodo, tmp_path, completo)
+        resultado = carga.gravar_conjunto(motor, PREFEITURA, coleta_id, tmp_path)
+        # Repetir só a gravação, como o Airflow permite, não muda nada.
+        repetido = carga.gravar_conjunto(motor, PREFEITURA, coleta_id, tmp_path)
+        assert (repetido.novos, repetido.alterados, repetido.sumidos) == (0, 0, 0)
+        return resultado
+
+    yield banco, portal, coletar
     banco.close()
     motor.dispose()
 
@@ -114,7 +92,7 @@ def test_original_fica_na_pasta_do_codigo_do_ibge(ambiente, tmp_path):
     portal["contratos"] = [contrato()]
     coletar("contratos")
     caminho = banco.execute("SELECT caminho FROM arquivo_origem").fetchone()[0]
-    assert caminho == f"{PREFEITURA.ibge}/contratos-2026-coleta1.zip"
+    assert caminho == f"prefeituras/{PREFEITURA.ibge}/contratos-2026-coleta1.zip"
     assert (tmp_path / caminho).exists()
 
 
@@ -260,9 +238,3 @@ def test_valores_da_planilha_e_da_tela():
     assert n.centavos(1.005) == 101
     assert n.centavos(45481.08) == n.centavos("45.481,08") == 4548108
     assert n.centavos("") is None
-
-
-def test_cadastro_do_projeto_e_valido():
-    canoas = cadastro.carregar(Path(__file__).parents[1] / "prefeituras.toml")["4304606"]
-    assert canoas.provedor == "abaco"
-    assert set(canoas.paginas) == set(abaco.CONJUNTOS)

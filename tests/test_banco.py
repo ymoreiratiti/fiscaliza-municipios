@@ -52,3 +52,35 @@ def test_fonte_gravada_pelo_nome_passa_a_usar_o_codigo_do_ibge(tmp_path):
         )
     with bd.abrir(tmp_path / "t.db").connect() as conexao:
         assert conexao.scalar(text("SELECT codigo FROM fonte")) == "portal-4304606"
+
+
+def test_caminhos_dos_originais_seguem_as_pastas_novas(tmp_path):
+    antes = ["4304606/contratos-2026-coleta1.zip", "nacional/ceis-2026-12-25-coleta2.zip"]
+    depois = ["prefeituras/4304606/contratos-2026-coleta1.zip", "ceis/ceis-2026-12-25-coleta2.zip"]
+    consulta = text("SELECT caminho FROM arquivo_origem ORDER BY id")
+    bd.abrir(tmp_path / "t.db")
+    with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
+        command.downgrade(bd.configuracao(conexao), "0004")
+        for caminho in antes:
+            conexao.execute(
+                text(
+                    "INSERT INTO arquivo_origem (coleta_id, url, caminho, sha256, baixado_em)"
+                    " VALUES (1, 'u', :caminho, 'x', 'd')"
+                ),
+                {"caminho": caminho},
+            )
+        command.upgrade(bd.configuracao(conexao), "0005")
+        assert conexao.scalars(consulta).all() == depois
+        command.downgrade(bd.configuracao(conexao), "0004")
+        assert conexao.scalars(consulta).all() == antes
+
+
+def test_pronto_so_com_o_banco_na_versao_atual(tmp_path):
+    motor = bd.criar_motor(tmp_path / "t.db")
+    assert not bd.pronto(motor)
+    assert not (tmp_path / "t.db").exists()
+    bd.abrir(tmp_path / "t.db")
+    assert bd.pronto(motor)
+    with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
+        command.downgrade(bd.configuracao(conexao), "0003")
+    assert not bd.pronto(motor)

@@ -1,0 +1,39 @@
+"""Servidor HTTP local. Quem herda escreve só `responder`."""
+
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class Portal:
+    def __enter__(self):
+        portal = self
+
+        class Pedido(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self._atender("")
+
+            def do_POST(self):
+                self._atender(self.rfile.read(int(self.headers["Content-Length"])).decode())
+
+            def _atender(self, corpo):
+                status, tipo, conteudo = portal.responder(self.path.lstrip("/"), corpo)
+                self.send_response(status)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(conteudo)))
+                self.end_headers()
+                self.wfile.write(conteudo)
+
+            def log_message(self, *_):
+                pass
+
+        self._servidor = ThreadingHTTPServer(("127.0.0.1", 0), Pedido)
+        self.url = f"http://127.0.0.1:{self._servidor.server_port}/"
+        threading.Thread(target=self._servidor.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self._servidor.shutdown()
+        self._servidor.server_close()
+
+    def responder(self, caminho: str, corpo: str) -> tuple[int, str, bytes]:
+        raise NotImplementedError

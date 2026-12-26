@@ -1,6 +1,6 @@
 """Painel local: revisar os casos, gerar o dossiê e registrar o envio. Não deve ser exposto na internet."""
 
-import os
+import json
 import secrets
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -9,31 +9,21 @@ from flask import Flask, abort, flash, redirect, render_template, request, send_
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from fiscaliza import casos, dossie
+from fiscaliza import banco as bd
 from fiscaliza.formatos import FILTROS
 from fiscaliza.modelos import Coleta, Contrato, Dossie, Envio, Execucao, Prefeitura, Regra, Revisao
+from fiscaliza.orquestracao import BANCO, DADOS
+from painel import casos, dossie
 
 DECISOES = {"aprovado": "Aprovado", "descartado": "Descartado", "em_analise": "Em análise"}
 SITUACOES = {"pendente": "A revisar", **DECISOES}
 CASO = "/caso/<regra>/<ibge>/<int:pessoa_id>"
 
 
-def senha_da_rede(dados: Path) -> str:
-    """Senha para abrir o painel de outro computador. Cada instalação cria a sua na primeira vez."""
-    arquivo = dados / "senha-do-painel.txt"
-    if not arquivo.exists():
-        dados.mkdir(parents=True, exist_ok=True)
-        with open(arquivo, "x", opener=lambda nome, modo: os.open(nome, modo, 0o600)) as novo:
-            novo.write(secrets.token_urlsafe(16) + "\n")
-    if not (senha := arquivo.read_text().strip()):
-        raise RuntimeError(f"{arquivo} está vazio. Apague o arquivo para criar outra senha")
-    return senha
-
-
-def criar(banco: Engine, dados: Path, senha: str | None = None) -> Flask:
-    """Sem `senha`, o painel só responde a este computador."""
+def criar(banco: Engine, dados: Path, senhas: Path | None = None) -> Flask:
+    """`senhas` é o arquivo de usuários do Airflow. Sem ele, o painel só responde a este computador."""
     app = Flask(__name__)
-    if senha is None:
+    if senhas is None:
         # Recusar outro nome de servidor impede que um site aberto no navegador leia o painel.
         app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
     app.secret_key = secrets.token_bytes()  # assina só os avisos na tela; não há sessão
@@ -48,12 +38,28 @@ def criar(banco: Engine, dados: Path, senha: str | None = None) -> Flask:
 
     @app.before_request
     def pedir_senha():
-        if senha is None:
+        if senhas is None:
             return None
-        recebida = (request.authorization and request.authorization.password) or ""
-        if secrets.compare_digest(recebida.encode(), senha.encode()):
-            return None
-        return "Senha incorreta", 401, {"WWW-Authenticate": 'Basic realm="Painel", charset="UTF-8"'}
+        # O Airflow cria o arquivo quando liga. É lido a cada pedido, para uma troca de senha valer na hora.
+        if not senhas.exists():
+            return "O Airflow ainda está ligando e vai criar a senha. Tente de novo em um minuto.", 503
+        if login := request.authorization:
+            esperada = json.loads(senhas.read_text()).get(login.username or "")
+            if esperada and secrets.compare_digest((login.password or "").encode(), esperada.encode()):
+                return None
+        return (
+            "Usuário ou senha incorretos",
+            401,
+            {"WWW-Authenticate": 'Basic realm="Painel", charset="UTF-8"'},
+        )
+
+    @app.before_request
+    def esperar_banco():
+        if not app.config.get("BANCO_PRONTO"):
+            if not bd.pronto(banco):
+                return "O banco ainda está sendo preparado. Veja a DAG “Preparar o banco” no Airflow.", 503
+            app.config["BANCO_PRONTO"] = True
+        return None
 
     @app.after_request
     def proteger(resposta):
@@ -173,6 +179,11 @@ def criar(banco: Engine, dados: Path, senha: str | None = None) -> Flask:
         return redirect(destino + "#dossies")
 
     return app
+
+
+def na_rede() -> Flask:
+    """Painel do Docker Compose. Usa o login do Airflow e espera ele preparar o banco."""
+    return criar(bd.criar_motor(BANCO), DADOS, DADOS / "senha.json")
 
 
 def _agora() -> str:

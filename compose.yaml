@@ -1,83 +1,31 @@
-# docker compose up -d                                        liga o painel e o Airflow
-# docker compose run --rm app atualizar 4304606               roda um comando à parte
+# docker compose up -d --build
+# Airflow: http://localhost:8080. Painel: http://localhost:8000. Usuário admin, senha em dados/senha.json.
 
 x-programa: &programa
   image: fiscaliza-municipios
   build: .
   init: true
+  ipc: host # recomendado pelo Playwright para o Chromium
+  restart: unless-stopped
   user: "${UID:-1000}:${GID:-1000}"
 
-x-airflow: &airflow
-  <<: *programa
-  restart: unless-stopped
-  environment:
-    AIRFLOW_HOME: /airflow # as chaves internas e a senha da tela são criadas aqui na primeira vez
-    AIRFLOW__CORE__DAGS_FOLDER: /app/dags
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
-    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-    AIRFLOW__CORE__PARALLELISM: "2"
-    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow:8080/execution/
-    AIRFLOW__API__WORKERS: "1"
-    AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow@/airflow?host=/var/run/postgresql
-  volumes:
-    - airflow:/airflow
-    - soquete:/var/run/postgresql
-    - ./prefeituras.toml:/app/prefeituras.toml:ro
-  depends_on:
-    airflow-preparo:
-      condition: service_completed_successfully
-
 services:
-  app:
+  airflow: # agenda, executa e mostra as coletas
     <<: *programa
-    profiles: [comando] # só roda quando chamado
-    ipc: host # recomendado pelo Playwright para o Chromium
-    volumes: &dados
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow@/airflow?host=/var/run/postgresql
+    volumes:
       - ./dados:/app/dados
-      - ./prefeituras.toml:/app/prefeituras.toml:ro
-
-  painel:
-    <<: *programa
-    restart: unless-stopped
-    ipc: host
-    command: painel --endereco 0.0.0.0
-    volumes: *dados
-    ports:
-      - "${FISCALIZA_ENDERECO:-127.0.0.1}:8000:8000"
-
-  airflow:
-    <<: *airflow
-    entrypoint: [airflow, api-server]
+      - ./dags:/app/dags:ro # uma cidade nova aparece sem montar a imagem de novo
+      - airflow:/airflow # histórico e chaves internas, criadas na primeira vez
+      - soquete:/var/run/postgresql
     ports:
       - "${FISCALIZA_ENDERECO:-127.0.0.1}:8080:8080"
-
-  airflow-agendador: # também executa as tarefas
-    <<: *airflow
-    entrypoint: [airflow, scheduler]
-    ipc: host
-    volumes:
-      - airflow:/airflow
-      - soquete:/var/run/postgresql
-      - ./prefeituras.toml:/app/prefeituras.toml:ro
-      - ./dados:/app/dados
-
-  airflow-dags:
-    <<: *airflow
-    entrypoint: [airflow, dag-processor]
-
-  airflow-preparo:
-    <<: *airflow
-    restart: "no"
-    entrypoint:
-      - sh
-      - -c
-      - airflow db migrate && airflow pools set banco 1 "Uma gravação por vez no SQLite"
     depends_on:
       airflow-banco:
         condition: service_healthy
 
-  airflow-banco:
+  airflow-banco: # guarda o estado das execuções; o Airflow não recomenda SQLite para uso contínuo
     image: postgres:17-alpine
     restart: unless-stopped
     network_mode: none # só atende pelo soquete dividido com o Airflow, por isso não tem senha
@@ -91,6 +39,14 @@ services:
       test: [CMD, pg_isready, -U, airflow]
       interval: 5s
       retries: 20
+
+  painel: # revisão dos indícios e dossiê
+    <<: *programa
+    command: [flask, --app, "painel.app:na_rede", run, --host, 0.0.0.0, --port, "8000"]
+    volumes:
+      - ./dados:/app/dados
+    ports:
+      - "${FISCALIZA_ENDERECO:-127.0.0.1}:8000:8000"
 
 volumes:
   airflow:

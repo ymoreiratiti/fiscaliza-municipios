@@ -1,9 +1,7 @@
 """Lista e baixa os arquivos da pasta pública da Receita (Nextcloud, por WebDAV)."""
 
 import re
-import threading
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -26,22 +24,18 @@ class Arquivo:
     nome: str
     tamanho: int
     modificado: str
+    etag: str
+    """Muda quando a Receita troca o conteúdo do arquivo."""
 
 
 class Receita:
-    def __init__(self, config: Config, transporte: httpx.BaseTransport | None = None, espera: float = 5):
+    def __init__(self, config: Config, transporte: httpx.BaseTransport | None = None):
         self._base = config.webdav.rstrip("/")
-        self._espera = espera
-        self._cancelado = threading.Event()
         self._http = httpx.Client(
             auth=(config.token, ""),
             timeout=httpx.Timeout(120, connect=30),
             transport=transporte,
         )
-
-    def cancelar(self) -> None:
-        """Interrompe os downloads em andamento. O que já veio fica guardado para a próxima vez."""
-        self._cancelado.set()
 
     def _listar(self, caminho: str) -> list[tuple[str, ET.Element]]:
         try:
@@ -65,6 +59,7 @@ class Receita:
                     nome,
                     int(item.findtext(f".//{_DAV}getcontentlength") or 0),
                     item.findtext(f".//{_DAV}getlastmodified") or "",
+                    item.findtext(f".//{_DAV}getetag") or "",
                 )
         return itens
 
@@ -75,43 +70,45 @@ class Receita:
                 return mes
         raise ErroNaFonte("Nenhum dos três meses mais novos tem todos os arquivos.")
 
-    def baixar(self, mes: str, arquivo: Arquivo, destino: Path, avisar: Callable[[str], None]) -> None:
-        """Baixa retomando de onde parou. Só desiste após cinco falhas seguidas sem receber nada novo."""
+    def baixar(self, mes: str, arquivo: Arquivo, destino: Path) -> None:
+        """Baixa a partir do que já veio antes, guardado num arquivo .part ao lado do destino.
+
+        Se a conexão cair, o que chegou fica guardado e a próxima tentativa do Airflow continua dali. Se o
+        pedaço guardado for de uma publicação anterior, `conferir_zip` percebe e o arquivo recomeça do zero.
+        """
         if destino.exists() and destino.stat().st_size == arquivo.tamanho:
             return
         parcial = destino.with_name(destino.name + ".part")
-        falhas = 0
-        while True:
-            antes = parcial.stat().st_size if parcial.exists() else 0
+        inicio = parcial.stat().st_size if parcial.exists() else 0
+        if inicio < arquivo.tamanho:
+            print(f"{arquivo.nome}: baixando a partir de {inicio} de {arquivo.tamanho} bytes")
             try:
-                if antes < arquivo.tamanho:
-                    self._baixar_trecho(f"{self._base}/{mes}/{arquivo.nome}", parcial, antes)
-                tamanho = parcial.stat().st_size
-                if tamanho == arquivo.tamanho:
-                    parcial.replace(destino)
-                    return
-                if tamanho > arquivo.tamanho:
-                    parcial.unlink()
-                erro: Exception = ErroNaFonte(f"recebidos {tamanho} de {arquivo.tamanho} bytes")
-            except httpx.HTTPError as e:
-                erro = e
-            agora = parcial.stat().st_size if parcial.exists() else 0
-            falhas = 0 if agora > antes else falhas + 1
-            if falhas >= 5:
-                raise ErroNaFonte(f"Não consegui baixar {arquivo.nome}: {erro}")
-            avisar(f"{arquivo.nome}: conexão interrompida, retomando ({erro})")
-            self._cancelado.wait(self._espera * 2**falhas)
+                self._baixar_trecho(f"{self._base}/{mes}/{arquivo.nome}", arquivo, parcial, inicio)
+            except httpx.HTTPError as erro:
+                veio = parcial.stat().st_size if parcial.exists() else 0
+                raise ErroNaFonte(
+                    f"{arquivo.nome}: parou em {veio} de {arquivo.tamanho} bytes ({erro})"
+                ) from erro
+        tamanho = parcial.stat().st_size
+        if tamanho > arquivo.tamanho:
+            parcial.unlink()
+        if tamanho != arquivo.tamanho:
+            raise ErroNaFonte(f"{arquivo.nome}: vieram {tamanho} de {arquivo.tamanho} bytes")
+        parcial.replace(destino)
 
-    def _baixar_trecho(self, url: str, parcial: Path, inicio: int) -> None:
+    def _baixar_trecho(self, url: str, arquivo: Arquivo, parcial: Path, inicio: int) -> None:
         cabecalhos = {"Accept-Encoding": "identity"}
         if inicio:
-            cabecalhos["Range"] = f"bytes={inicio}-"
+            # Se o arquivo mudou no servidor, o If-Range faz ele vir inteiro em vez de só o resto.
+            cabecalhos |= {"Range": f"bytes={inicio}-", "If-Range": arquivo.etag}
         with self._http.stream("GET", url, headers=cabecalhos) as r:
             r.raise_for_status()
+            if r.headers.get("etag", arquivo.etag) != arquivo.etag:
+                raise ErroNaFonte(
+                    f"{arquivo.nome} mudou na Receita depois de listado."
+                    " Use Clear na tarefa Listar os arquivos."
+                )
             # Um 200 significa que o servidor ignorou o Range e mandou o arquivo desde o começo.
-            modo = "ab" if r.status_code == 206 else "wb"
-            with parcial.open(modo) as f:
+            with parcial.open("ab" if r.status_code == 206 else "wb") as f:
                 for bloco in r.iter_bytes():
-                    if self._cancelado.is_set():
-                        raise ErroNaFonte("Download cancelado.")
                     f.write(bloco)

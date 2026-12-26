@@ -13,7 +13,7 @@ from fiscaliza.coletores import abaco, cgu
 from fiscaliza.coletores.registro import Registro
 
 PREFEITURA = cadastro.Prefeitura(
-    "0000000", "São Teste", "RS", "0", "abaco", "https://exemplo.invalid/t/", {"contratos": "c"}
+    "0000000", "São Teste", "RS", "00000000000000", "abaco", "https://exemplo.invalid/t/", {"contratos": "c"}
 )
 CNPJ = "12345678000195"
 REGRA = next(r for r in cruzar.carregar() if r.codigo == "empresa-punida-contratada")
@@ -70,11 +70,15 @@ class Ambiente:
 
     def coletar_sancoes(self, *sancoes, data="2026-12-01"):
         self.sancoes, self.data = list(sancoes), data
-        return carga.coletar_sancoes(self.motor, "CEIS", self.pasta)[1]
+        if carga.sancoes_gravadas(self.motor, "CEIS", data):
+            return None
+        coleta_id = carga.baixar_sancoes(self.motor, "CEIS", data, self.pasta)
+        return carga.gravar_sancoes(self.motor, coleta_id, self.pasta)
 
     def cruzar(self, *contratos):
         self.contratos = list(contratos)
-        carga.coletar(self.motor, PREFEITURA, "contratos", "2026", self.pasta)
+        coleta_id = carga.baixar_conjunto(self.motor, PREFEITURA, "contratos", "2026", self.pasta)
+        carga.gravar_conjunto(self.motor, PREFEITURA, coleta_id, self.pasta)
         return cruzar.cruzar(self.motor, REGRA)
 
     def confiancas(self):

@@ -5,13 +5,16 @@ description = "Coleta e cruza dados de transparência de prefeituras"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
+# As versões sem número fixo vêm do arquivo de versões testadas do Airflow. Veja o Dockerfile.
 dependencies = [
-    "alembic==1.20.1",
-    "duckdb==2.0.1",
-    "flask==3.1.3",
-    "httpx==0.29.0",
+    "alembic",
+    "apache-airflow[postgres]==3.4.1",
+    "duckdb",
+    "flask",
+    "httpx",
+    "pendulum",
     "playwright==1.66.1",
-    "sqlalchemy==2.1.10",
+    "sqlalchemy",
     "tzdata",
     "xlrd==2.0.2",
 ]
@@ -24,10 +27,11 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["fiscaliza*"]
+include = ["fiscaliza*", "painel*"]
 
 [tool.setuptools.package-data]
-fiscaliza = ["regras/*.sql", "static/*", "templates/*.html"]
+fiscaliza = ["regras/*.sql"]
+painel = ["static/*", "templates/*.html"]
 "fiscaliza.migracoes" = ["*.mako"]
 
 [tool.alembic]
@@ -38,4 +42,4 @@ prepend_sys_path = ["%(here)s"]
 line-length = 110
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "AIR"]

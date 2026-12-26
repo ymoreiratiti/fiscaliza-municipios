@@ -12,9 +12,9 @@ from playwright.sync_api import Browser, sync_playwright
 from playwright.sync_api import Error as ErroDoNavegador
 from sqlalchemy.orm import Session
 
-from fiscaliza.casos import Caso
 from fiscaliza.formatos import FILTROS, momento
 from fiscaliza.modelos import Dossie, DossieIndicio
+from painel.casos import Caso
 
 TRIBUNAIS = {"RS": "Tribunal de Contas do Estado do Rio Grande do Sul"}
 PAUSA_S = 1.0
@@ -58,7 +58,7 @@ def gerar(sessao: Session, caso: Caso, dados: Path) -> int:
 
 
 def montar_html(caso: Caso, criado_em: str, fotos: dict[str, dict]) -> str:
-    ambiente = Environment(loader=PackageLoader("fiscaliza"), autoescape=select_autoescape())
+    ambiente = Environment(loader=PackageLoader("painel"), autoescape=select_autoescape())
     ambiente.filters.update(FILTROS)
     return ambiente.get_template("dossie.html").render(
         caso=caso, criado_em=criado_em, fotos=fotos, tribunal=tribunal(caso.prefeitura.uf)

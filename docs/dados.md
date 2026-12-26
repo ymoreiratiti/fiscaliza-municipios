@@ -8,29 +8,29 @@ decisões. O da Receita (DuckDB) é uma cópia nacional, trocada inteira a cada 
 ```text
 dados/
 ├── fiscaliza.db                              banco principal
-├── senha-do-painel.txt                       criada na primeira vez que o painel atende a rede
-├── originais/                                arquivos como vieram, para comprovar a origem
-│   ├── <código do IBGE>/
-│   │   ├── contratos-<ano>-coleta<n>.zip     planilha, lista e páginas dos contratos novos ou alterados
-│   │   └── servidores-<ano-mês>-coleta<n>.xls
-│   └── nacional/
-│       ├── ceis-<data>-coleta<n>.zip
-│       └── cnep-<data>-coleta<n>.zip
-├── dossies/
-│   └── <código do IBGE>/
-│       └── dossie-<n>.pdf
-└── receita/
-    ├── atual.txt                             nome do arquivo em uso
-    ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
-    ├── atualizar.lock                        impede duas cargas ao mesmo tempo
-    └── zips/<ano-mês>/                       só durante a carga
+├── senha.json                                login do Airflow e do painel, criado na primeira vez
+├── prefeituras/<código do IBGE>/             arquivos dos portais como vieram, para comprovar a origem
+│   ├── contratos-<ano>-coleta<n>.zip         planilha, lista e páginas dos contratos novos ou alterados
+│   └── servidores-<ano-mês>-coleta<n>.xls
+├── ceis/                                     empresas e pessoas proibidas de contratar, da CGU
+│   └── ceis-<data>-coleta<n>.zip
+├── cnep/                                     punições da Lei Anticorrupção, da CGU
+│   └── cnep-<data>-coleta<n>.zip
+├── receita-federal/
+│   ├── atual.txt                             nome do arquivo em uso
+│   ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
+│   └── zips/<ano-mês>/                       só durante a carga; .part é um download pela metade
+└── dossies/<código do IBGE>/
+    └── dossie-<n>.pdf
 ```
 
 - O número em `coleta<n>` é o `id` da tabela `coleta`.
-- **Não apague `originais/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
+- Cada origem tem a própria pasta. Quem vem de uma versão anterior não precisa mover nada: o Airflow reorganiza as pastas
+  antigas quando liga.
+- **Não apague `prefeituras/`, `ceis/` nem `cnep/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
   guardado. Eles podem trazer CPF inteiro.
-- Pode apagar `receita/` a qualquer momento. A próxima carga refaz.
-- O histórico e a senha do Airflow não ficam aqui, e sim em volumes do Docker.
+- Pode apagar `receita-federal/` a qualquer momento. A próxima carga refaz.
+- O histórico do Airflow não fica aqui, e sim em volumes do Docker.
 
 ## Banco principal: `fiscaliza.db`
 

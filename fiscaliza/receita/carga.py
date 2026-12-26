@@ -1,17 +1,14 @@
 """Transforma os zips da Receita num arquivo DuckDB pronto para consulta."""
 
-import fcntl
+import shutil
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
 
 from fiscaliza.receita.config import Config
-from fiscaliza.receita.fonte import Arquivo, ErroNaFonte, Receita
+from fiscaliza.receita.fonte import Arquivo, ErroNaFonte
 from fiscaliza.receita.layout import TABELAS, ZIPS, Tabela, nome_para_busca
 
 PONTEIRO = "atual.txt"
@@ -31,20 +28,25 @@ def base_atual(pasta: Path) -> Path | None:
     return base if base.is_file() else None
 
 
-def _trocar_base(pasta: Path, nova: Path) -> None:
-    temporario = pasta / (PONTEIRO + ".tmp")
-    temporario.write_text(nova.name)
-    temporario.replace(pasta / PONTEIRO)
+def mes_carregado(pasta: Path) -> str | None:
+    base = base_atual(pasta)
+    return base.name.removeprefix("cnpj-")[:7] if base else None
 
 
-@contextmanager
-def _exclusivo(pasta: Path) -> Iterator[None]:
-    with (pasta / "atualizar.lock").open("w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ErroNaCarga("Já existe uma atualização em andamento.") from None
-        yield
+def pasta_dos_zips(pasta: Path, mes: str) -> Path:
+    return pasta / "zips" / mes
+
+
+def conferir_zip(zip_: Path) -> None:
+    """Lê o zip inteiro. Se veio corrompido, apaga, para a próxima tentativa baixar de novo."""
+    try:
+        with zipfile.ZipFile(zip_) as z:
+            ruim = z.testzip()
+    except zipfile.BadZipFile:
+        ruim = zip_.name
+    if ruim:
+        zip_.unlink()
+        raise ErroNaCarga(f"{zip_.name} veio corrompido.")
 
 
 def _extrair(zip_: Path, destino: Path) -> None:
@@ -113,13 +115,8 @@ def gerar_base(
     config: Config,
     mes: str,
     arquivos: dict[str, Arquivo],
-    zips: Iterable[Path],
-    avisar: Callable[[str], None] = print,
 ) -> Path:
-    """Gera a base num arquivo à parte e só troca a que está em uso depois de conferir tudo.
-
-    Os zips podem vir em qualquer ordem, então cada um entra assim que termina de baixar.
-    """
+    """Gera e confere a base num arquivo à parte, sem mexer na que está em uso."""
     faltando = [z for z in ZIPS if z not in arquivos]
     if faltando:
         raise ErroNaFonte(f"A carga {mes} está incompleta. Faltam: {', '.join(faltando)}.")
@@ -140,22 +137,18 @@ def gerar_base(
             con.execute(f"SET temp_directory = '{trabalho}'")
             _criar_tabelas(con)
             tabela_do_zip = {z: t for t in TABELAS for z in t.zips}
-            for feitos, zip_ in enumerate(zips, 1):
-                nome = zip_.name
-                try:
-                    _extrair(zip_, csv)
-                except zipfile.BadZipFile as erro:
-                    zip_.unlink()  # para a próxima execução baixar de novo
-                    raise ErroNaCarga(f"{nome} veio corrompido. Rode o comando outra vez.") from erro
-                linhas, rejeitadas = _carregar_csv(con, tabela_do_zip[nome], csv, arquivos[nome])
+            zips = pasta_dos_zips(config.pasta, mes)
+            for feitos, (nome, arquivo) in enumerate(arquivos.items(), 1):
+                _extrair(zips / nome, csv)
+                linhas, rejeitadas = _carregar_csv(con, tabela_do_zip[nome], csv, arquivo)
                 csv.unlink()
                 aviso = f", {rejeitadas} ilegíveis" if rejeitadas else ""
-                avisar(f"[{feitos}/{len(ZIPS)}] {nome}: {linhas} linhas{aviso}")
+                print(f"[{feitos}/{len(ZIPS)}] {nome}: {linhas} linhas{aviso}")
             # A carga de 12/2026 repete uma empresa numa linha sem nome, que duplicaria os resultados.
             con.execute("""DELETE FROM empresas WHERE razao_social IS NULL AND cnpj_basico IN
                            (SELECT cnpj_basico FROM empresas GROUP BY 1 HAVING count(*) > 1)""")
             _conferir(con)
-            avisar("Preparando a busca por sócio")
+            print("Preparando a busca por sócio")
             con.execute(
                 f"""CREATE TABLE socios_por_nome AS
                     SELECT {nome_para_busca("nome")} AS nome_busca, documento, cnpj_basico, qualificacao,
@@ -169,60 +162,17 @@ def gerar_base(
         temporaria.replace(nova)
     finally:
         limpar()
-    _trocar_base(config.pasta, nova)
     return nova
 
 
-def atualizar(
-    config: Config,
-    mes: str | None = None,
-    forcar: bool = False,
-    manter_zips: bool = False,
-    so_baixar: bool = False,
-    avisar: Callable[[str], None] = print,
-) -> Path | None:
-    """Carrega o mês completo mais novo. `so_baixar` deixa os zips prontos para a próxima chamada."""
-    config.pasta.mkdir(parents=True, exist_ok=True)
-    with _exclusivo(config.pasta):
-        receita = Receita(config)
-        mes = mes or receita.mes_completo_mais_novo()
-        anterior = base_atual(config.pasta)
-        if anterior and anterior.name.startswith(f"cnpj-{mes}-") and not forcar:
-            avisar(f"A base já está na carga {mes}.")
-            return anterior
-
-        arquivos = receita.arquivos(mes)
-        pasta_zips = config.pasta / "zips" / mes
-        pasta_zips.mkdir(parents=True, exist_ok=True)
-        total = sum(a.tamanho for a in arquivos.values())
-        avisar(f"Carga {mes}: {len(arquivos)} arquivos, {total / 1e9:.1f} GB")
-
-        def baixar(arquivo: Arquivo) -> Path:
-            destino = pasta_zips / arquivo.nome
-            receita.baixar(mes, arquivo, destino, avisar)
-            return destino
-
-        # As tabelas pequenas saem primeiro, para a carga começar logo. Depois vêm os maiores, porque um deles
-        # sozinho leva quase o tempo de todos os outros.
-        fila = ThreadPoolExecutor(config.downloads)
-        try:
-            ordem = sorted(arquivos.values(), key=lambda a: (a.tamanho > 10**6, -a.tamanho))
-            baixados = as_completed([fila.submit(baixar, a) for a in ordem])
-            if so_baixar:
-                for feitos, baixado in enumerate(baixados, 1):
-                    avisar(f"[{feitos}/{len(ZIPS)}] {baixado.result().name} baixado")
-                return None
-            nova = gerar_base(config, mes, arquivos, (b.result() for b in baixados), avisar)
-        finally:
-            receita.cancelar()
-            fila.shutdown(cancel_futures=True)
-        # Quem estiver com a base antiga aberta continua lendo até fechar.
-        for velha in config.pasta.glob("cnpj-*.duckdb"):
-            if velha != nova:
-                velha.unlink()
-        if not manter_zips:
-            for z in pasta_zips.iterdir():
-                z.unlink()
-            pasta_zips.rmdir()
-        avisar(f"Base {mes} pronta: {nova.stat().st_size / 1e9:.1f} GB")
-        return nova
+def trocar_base(config: Config, mes: str, nova: str) -> None:
+    """Põe a base nova em uso e apaga a antiga e os zips. Quem está com a antiga aberta lê até fechar."""
+    if not (config.pasta / nova).is_file():
+        raise ErroNaCarga(f"A base {nova} não existe.")
+    temporario = config.pasta / (PONTEIRO + ".tmp")
+    temporario.write_text(nova)
+    temporario.replace(config.pasta / PONTEIRO)
+    for velha in config.pasta.glob("cnpj-*.duckdb"):
+        if velha.name != nova:
+            velha.unlink()
+    shutil.rmtree(pasta_dos_zips(config.pasta, mes), ignore_errors=True)
