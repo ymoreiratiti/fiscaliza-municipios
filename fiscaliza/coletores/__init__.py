@@ -9,6 +9,11 @@ Cada módulo oferece:
 
 `conhecidos` traz o conteúdo original já gravado de cada registro, pela chave da fonte. O coletor o usa
 para não abrir de novo a página de um registro que não mudou. Vazio, ele busca tudo.
+
+Se o portal traz o contrato assinado em PDF, o módulo também oferece:
+  anexo_do_contrato(original): devolve o código do PDF, ou None se o contrato não tem
+  baixar_anexo(url, anexo): devolve o PDF, a partir da página do contrato
+Eles são usados para achar o tipo de contratação que o tribunal de contas não informa.
 """
 
 from fiscaliza.coletores import abaco

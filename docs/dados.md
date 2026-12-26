@@ -11,6 +11,7 @@ dados/
 ├── senha.json                                login do Airflow e do painel, criado na primeira vez
 ├── prefeituras/<código do IBGE>/             arquivos dos portais como vieram, para comprovar a origem
 │   ├── contratos-<ano>-coleta<n>.zip         planilha, lista e páginas dos contratos novos ou alterados
+│   ├── contratos-pdf-coleta<n>.zip           PDF dos contratos que o tribunal não informa, e o índice
 │   └── servidores-<ano-mês>-coleta<n>.xls
 ├── ceis/                                     empresas e pessoas proibidas de contratar, da CGU
 │   └── ceis-<data>-coleta<n>.zip
@@ -252,6 +253,9 @@ erDiagram
 `licitacao` também guarda dispensa, inexigibilidade e credenciamento. `competitiva` é 1 quando os participantes disputam entre
 si. `proposta.lote` é o lote, o item ou `global`, quando a licitação é julgada inteira. `contrato.licitacao_id` liga o
 contrato do portal à licitação de onde saiu.
+
+Quando o tribunal não tem a licitação, há uma linha com o que foi lido no PDF do contrato. A `chave_fonte` começa por `pdf-`, a
+fonte é o portal, e o trecho fica em `registro_bruto`. Sem `modalidade`, o PDF foi lido e não trouxe o tipo.
 
 <!-- diagrama licitacoes -->
 

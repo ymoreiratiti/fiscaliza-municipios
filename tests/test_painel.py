@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -59,13 +60,14 @@ def test_caso_mostra_soma_e_links_das_fontes(cliente):
     assert 'href="https://portaldatransparencia.gov.br/sancoes/consulta/77"' in texto
 
 
-def licitar(cruzamento, contrato, modalidade, competitiva, amparo=None):
+def licitar(cruzamento, contrato, modalidade, competitiva, amparo=None, original="{}"):
     """Liga o contrato a uma licitação deste tipo."""
     (registro,) = cruzamento.sql.execute(
         """INSERT INTO registro_bruto (arquivo_id, linha, dados_json, url_fonte)
-        SELECT min(arquivo_id), (SELECT max(linha) + 1 FROM registro_bruto), '{}',
+        SELECT min(arquivo_id), (SELECT max(linha) + 1 FROM registro_bruto), ?,
             'https://exemplo.invalid/licitacao/7'
-        FROM registro_bruto RETURNING id"""
+        FROM registro_bruto RETURNING id""",
+        [original],
     ).fetchone()
     (id_,) = cruzamento.sql.execute(
         """INSERT INTO licitacao (prefeitura_ibge, fonte_id, chave_fonte, numero, modalidade, competitiva,
@@ -86,6 +88,17 @@ def test_caso_e_dossie_mostram_o_tipo_de_contratacao(cliente, cruzamento):
         assert texto.count('href="https://exemplo.invalid/licitacao/7"') == 1
         assert texto.count("Credenciamento 7/2026") == 1 and "Lei 14.133/2021, art. 79, I" in texto
         assert texto.count("<td>não informado</td>") >= 1, "o outro contrato não tem licitação ligada"
+
+
+def test_caso_e_dossie_dizem_quando_o_tipo_veio_do_pdf(cliente, cruzamento):
+    lido = json.dumps({"trecho": "Edital n.º 7/2026, PREGÃO <b>"})
+    licitar(cruzamento, "0001/2026", "Pregão", 1, original=lido)
+    licitar(cruzamento, "0002/2026", None, None, original=json.dumps({"trecho": "O PDF é uma imagem."}))
+    revisar(cliente, *cliente.indicios)
+    enviar(cliente, cliente.caso + "/dossie")
+    for texto in (cliente.get(cliente.caso).text, cliente.get("/dossie/1.pdf").text):
+        assert "Lido no PDF do contrato: “Edital n.º 7/2026, PREGÃO &lt;b&gt;”" in texto
+        assert "não informado<br><small>O PDF é uma imagem.</small>" in texto
 
 
 def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):

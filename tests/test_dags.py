@@ -56,6 +56,9 @@ def test_cada_regra_e_uma_tarefa_que_nao_depende_das_outras(dags):
         "cadastros.baixar": {"cadastros.gravar"},
         # Uma falha na consulta à Receita só segura a regra que usa esses dados.
         "cadastros.gravar": {"fornecedores-ligados", "ligados-na-mesma-licitacao"},
+        # O tipo de contratação só entra na nota de relevância, que o painel calcula na hora.
+        "tipos.baixar": {"tipos.gravar"},
+        "tipos.gravar": set(),
     }
 
 

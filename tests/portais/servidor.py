@@ -1,11 +1,13 @@
 """Servidor HTTP local. Quem herda escreve só `responder`."""
 
 import threading
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Portal:
     cabecalhos: dict[str, str] = {}
+    pedido: Mapping[str, str] = {}  # os cabeçalhos do último pedido
 
     def __enter__(self):
         portal = self
@@ -21,6 +23,7 @@ class Portal:
                 self._atender(self.rfile.read(int(self.headers["Content-Length"])).decode())
 
             def _atender(self, corpo):
+                portal.pedido = self.headers
                 status, tipo, conteudo = portal.responder(self.path.lstrip("/"), corpo)
                 self.send_response(status)
                 self.send_header("Content-Type", tipo)

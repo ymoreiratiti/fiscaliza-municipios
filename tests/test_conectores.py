@@ -13,7 +13,7 @@ from portais import PORTAIS
 from portais.cidade import CONTRATOS_DE_2026, CPF, SERVIDORES_DE_NOVEMBRO, Contrato
 
 from fiscaliza import banco as bd
-from fiscaliza import cadastro, carga, prefeituras
+from fiscaliza import cadastro, carga, prefeituras, tipo_no_pdf
 from fiscaliza.coletores import COLETORES
 from fiscaliza.coletores.registro import LayoutInesperado
 
@@ -54,6 +54,7 @@ def test_conector_oferece_as_funcoes_combinadas(provedor):
     }
     for nome, parametros in funcoes.items():
         assert list(inspect.signature(getattr(coletor, nome)).parameters) == parametros
+    assert hasattr(coletor, "anexo_do_contrato") == hasattr(coletor, "baixar_anexo")
 
 
 @pytest.mark.parametrize(("provedor", "conjunto"), CASOS)
@@ -102,6 +103,17 @@ def test_so_abre_a_pagina_do_que_mudou(portal, tmp_path):
     portal.dados.contratos.append(Contrato("10", 5, 2026))
     coletar(portal, "contratos", tmp_path, conhecidos=conhecidos)
     assert portal.paginas_abertas == ["6", "10"]
+
+
+@pytest.mark.parametrize("provedor", [p for p, c in COLETORES.items() if hasattr(c, "baixar_anexo")])
+def test_baixa_o_pdf_do_contrato(portal, tmp_path):
+    coletor = COLETORES[portal.prefeitura.provedor]
+    registro = coletar(portal, "contratos", tmp_path)[1]
+    anexo = coletor.anexo_do_contrato(registro.original)
+    pdf = coletor.baixar_anexo(registro.url_fonte, anexo)
+    assert pdf.startswith(b"%PDF") and tipo_no_pdf.ler(pdf).modalidade == "Pregão eletrônico"
+    with pytest.raises(LayoutInesperado):
+        coletor.baixar_anexo(registro.url_fonte, "código que não existe")
 
 
 @pytest.mark.parametrize(("provedor", "conjunto"), CASOS)

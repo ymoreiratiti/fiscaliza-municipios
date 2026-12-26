@@ -109,6 +109,32 @@ def consultar_receita(ibge: str) -> None:
     gravar(baixar(ibge))
 
 
+@task_group(group_id="tipos")
+def ler_os_pdfs(prefeitura: Prefeitura) -> None:
+    """Acha no PDF o tipo de contratação dos contratos que o tribunal de contas não informa."""
+
+    @task(task_display_name="Baixar os PDFs que faltam", execution_timeout=timedelta(hours=3))
+    def baixar() -> int:
+        from airflow.sdk.exceptions import AirflowSkipException
+
+        from fiscaliza import banco, carga
+
+        coleta_id = carga.baixar_pdfs(banco.abrir(BANCO), prefeitura, DADOS)
+        if coleta_id is None:
+            raise AirflowSkipException("Nenhum contrato sem tipo tem PDF novo")
+        return coleta_id
+
+    @task(task_display_name="Achar o tipo e gravar")
+    def gravar(coleta_id: int) -> dict:
+        from dataclasses import asdict
+
+        from fiscaliza import banco, carga
+
+        return asdict(carga.gravar_pdfs(banco.abrir(BANCO), coleta_id, DADOS))
+
+    gravar(baixar())
+
+
 @task(task_display_name="Resumo do banco", trigger_rule="none_failed")
 def resumir(ibge: str) -> list[str]:
     from fiscaliza import banco, resumo
@@ -169,6 +195,8 @@ def criar_dags(prefeitura: Prefeitura, agenda: str) -> tuple[DAG, DAG]:
         **PADRAO,
     ) as inconsistencias:
         cadastros = consultar_receita(ibge)
+        if "contratos" in prefeitura.paginas:
+            ler_os_pdfs(prefeitura)
         for codigo, usa_a_receita in REGRAS.items():
             regra = executar_regra.override(task_id=codigo)(codigo, ibge)
             if usa_a_receita:

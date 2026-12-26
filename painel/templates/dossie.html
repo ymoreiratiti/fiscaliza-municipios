@@ -27,7 +27,7 @@
 </style>
 </head>
 <body>
-{% macro tipo_de_contratacao(c) %}{% if c.licitacao and c.licitacao.modalidade %}<a href="{{ c.licitacao.registro.url_fonte }}">{{ c.licitacao.modalidade }} {{ c.licitacao.numero }}</a>{% if c.licitacao.amparo %}<br><small>{{ c.licitacao.amparo }}</small>{% endif %}{% else %}não informado{% endif %}{% endmacro %}
+{% macro tipo_de_contratacao(c) %}{% if c.licitacao and c.licitacao.modalidade %}<a href="{{ c.licitacao.registro.url_fonte }}">{{ c.licitacao.modalidade }} {{ c.licitacao.numero }}</a>{% if c.licitacao.amparo %}<br><small>{{ c.licitacao.amparo }}</small>{% endif %}{% else %}não informado{% endif %}{% if c.licitacao and c.licitacao.registro.dados_json.trecho %}<br><small>{% if c.licitacao.modalidade %}Lido no PDF do contrato: “{{ c.licitacao.registro.dados_json.trecho | truncate(250) }}”{% else %}{{ c.licitacao.registro.dados_json.trecho }}{% endif %}</small>{% endif %}{% endmacro %}
 {% set sem_inicio = caso.contratos | rejectattr('inicio') | list %}
 <h1>Comunicação de indício de irregularidade</h1>
 <p>Ao {{ tribunal }}<br>Município: {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}{% if caso.prefeitura.cnpj %}, CNPJ {{ caso.prefeitura.cnpj | documento }}{% endif %}<br>Data: {{ criado_em | momento }}</p>

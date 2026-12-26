@@ -42,8 +42,13 @@ multiplicação das duas, com os casos descartados no fim.
 
 ## Tipo de contratação
 
-O painel e o dossiê mostram de onde veio cada contrato, com o link da licitação no tribunal de contas. "Não informado" quer
-dizer que o contrato não foi ligado a nenhuma, em geral porque não está no arquivo do tribunal.
+O painel e o dossiê mostram de onde veio cada contrato, com o link da licitação no tribunal de contas. Quando
+o tribunal não tem a licitação, o programa baixa o PDF do contrato e procura o tipo na abertura, por expressões fixas, sem
+IA. Nesse caso, a tela mostra o trecho lido e o link leva à página do contrato: confira antes de usar.
+
+"Não informado" quer dizer que nenhum dos dois trouxe o tipo. O motivo aparece ao lado: o PDF é uma imagem, ou a abertura não
+diz o tipo ou diz dois que não combinam. O tipo que só o PDF informa pode ser menos exato: uma dispensa eletrônica às vezes
+aparece só como "Dispensa", e por isso conta como não informada na disputa.
 
 A ligação exige o mesmo número, ano e contratado. Em consórcio, ou quando o portal não informa o fornecedor, vale o mesmo
 objeto no lugar do contratado. "De outro órgão" é a licitação feita por um consórcio público ou outra prefeitura, e usada por

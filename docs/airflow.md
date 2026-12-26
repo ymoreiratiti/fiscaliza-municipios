@@ -40,7 +40,9 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
   saiu. Para trazer anos anteriores, use `desde=2020`, por exemplo, no arquivo da cidade.
 - **CEIS e CNEP:** a lista nacional do dia, com as punições em vigor. As que saem da lista continuam no banco.
 - **Inconsistências:** busca o cadastro dos fornecedores e dos participantes de licitação na base da Receita e executa cada regra. Roda de novo quando chegam
-  contratos, licitações, listas ou um mês novo da Receita.
+  contratos, licitações, listas ou um mês novo da Receita. No grupo **tipos**, baixa o PDF dos contratos que o tribunal de
+  contas não tem e procura o tipo de contratação. Cada PDF é baixado uma vez, a uns 5 segundos por contrato. Um que falhar é
+  tentado na próxima execução, e as regras não esperam por isso.
 - **Receita:** 37 arquivos, 8 GB. Confere toda semana e só baixa quando há um mês novo completo, com uma tarefa
   para cada arquivo e três downloads por vez. Se o download cai,
   continua de onde parou. A base em uso só é trocada depois que a nova foi conferida.

@@ -2,21 +2,26 @@
 
 import hashlib
 import json
+import logging
+import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urljoin
 
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Engine, delete, insert, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from fiscaliza import banco as bd
+from fiscaliza import tipo_no_pdf
 from fiscaliza.cadastro import Cidade, Prefeitura
 from fiscaliza.coletores import COLETORES, cgu, licitacon, receita
-from fiscaliza.coletores.registro import Registro
+from fiscaliza.coletores.registro import LayoutInesperado, Registro
 from fiscaliza.modelos import (
     ArquivoOrigem,
     Coleta,
@@ -40,6 +45,9 @@ from fiscaliza.modelos import Prefeitura as PrefeituraNoBanco
 from fiscaliza.normalizar import nome_busca
 from fiscaliza.receita.carga import base_atual, mes_carregado
 from fiscaliza.receita.config import Config
+
+PDFS = "contratos-pdf"
+registro_de_execucao = logging.getLogger(__name__)
 
 
 def _agora() -> str:
@@ -176,6 +184,101 @@ def gravar_licitacoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
         return resultado
 
     return _gravar(banco, coleta_id, gravar)
+
+
+def baixar_pdfs(banco: Engine, prefeitura: Prefeitura, pasta: Path) -> int | None:
+    """Guarda o PDF dos contratos que nenhuma licitação do tribunal explica. Cada PDF é baixado uma vez.
+
+    Devolve None se não há o que baixar.
+    """
+    coletor = COLETORES[prefeitura.provedor]
+    if not hasattr(coletor, "baixar_anexo"):
+        return None
+    with Session(banco) as sessao, sessao.begin():
+        fonte_id = bd.registrar_fonte(sessao, prefeitura).id
+        faltam = _pdfs_que_faltam(sessao, fonte_id, coletor.anexo_do_contrato)
+    if not faltam:
+        return None
+
+    def baixar(caminho: Path) -> None:
+        indice, ultimo_erro = [], None
+        with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as pacote:
+            for item in faltam:
+                try:
+                    pdf = coletor.baixar_anexo(item["url"], item["anexo"])
+                except (OSError, HTTPException, LayoutInesperado) as erro:
+                    # Um PDF fora do ar não impede os outros. Ele é tentado de novo na próxima vez.
+                    registro_de_execucao.warning("PDF do contrato %s não veio: %s", item["numero"], erro)
+                    ultimo_erro = erro
+                    continue
+                pacote.writestr(f"{item['contrato']}.pdf", pdf)
+                indice.append(item)
+                time.sleep(coletor.PAUSA_S)
+            pacote.writestr("indice.json", json.dumps(indice, ensure_ascii=False))
+        if not indice:
+            raise ultimo_erro
+
+    return _baixar(
+        banco,
+        fonte_id=fonte_id,
+        conjunto=PDFS,
+        periodo=_agora()[:10],
+        pasta=pasta,
+        nome=f"prefeituras/{prefeitura.ibge}/{PDFS}",
+        extensao=".zip",
+        url=urljoin(prefeitura.url_base, prefeitura.paginas["contratos"]),
+        baixar=baixar,
+    )
+
+
+def _pdfs_que_faltam(sessao: Session, fonte_id: int, anexo_do_contrato: Callable) -> list[dict]:
+    consulta = (
+        select(Contrato)
+        .outerjoin(Contrato.licitacao)
+        .where(
+            Contrato.fonte_id == fonte_id,
+            Contrato.sumiu_em.is_(None),
+            # O tipo lido num PDF é da mesma fonte do contrato. O do tribunal é de outra, e vale mais.
+            or_(Contrato.licitacao_id.is_(None), Licitacao.fonte_id == fonte_id),
+        )
+        .options(joinedload(Contrato.registro), joinedload(Contrato.licitacao).joinedload(Licitacao.registro))
+        .order_by(Contrato.id)
+    )
+    faltam = []
+    for contrato in sessao.scalars(consulta):
+        anexo = anexo_do_contrato(contrato.registro.dados_json)
+        lido = contrato.licitacao and contrato.licitacao.registro.dados_json["anexo"]
+        if anexo and anexo != lido:
+            url = contrato.registro.url_fonte
+            faltam.append(
+                {"contrato": contrato.chave_fonte, "numero": contrato.numero, "anexo": anexo, "url": url}
+            )
+    return faltam
+
+
+def gravar_pdfs(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
+    """Lê o tipo de contratação em cada PDF e liga ao contrato. Sem resposta também é gravada."""
+
+    def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
+        registros = _ler(_tipos_nos_pdfs(pasta / arquivo.caminho))
+        resultado = _gravar_cada_licitacao(sessao, coleta.fonte, coleta.id, arquivo.id, registros)
+        _ligar_contratos(sessao, coleta.fonte.prefeitura_ibge)
+        return resultado
+
+    return _gravar(banco, coleta_id, gravar)
+
+
+def _tipos_nos_pdfs(caminho: Path) -> Iterator[Registro]:
+    with zipfile.ZipFile(caminho) as pacote:
+        for linha, item in enumerate(json.loads(pacote.read("indice.json")), start=1):
+            achado = asdict(tipo_no_pdf.ler(pacote.read(f"{item['contrato']}.pdf")))
+            trecho = achado.pop("trecho")
+            yield Registro(
+                linha=linha,
+                original={"contrato": item["contrato"], "anexo": item["anexo"], "trecho": trecho, **achado},
+                dados={"chave_fonte": f"pdf-{item['contrato']}", "participantes": [], **achado},
+                url_fonte=item["url"],
+            )
 
 
 def baixar_cadastros(banco: Engine, ibge: str, pasta: Path) -> int | None:
@@ -422,6 +525,22 @@ def _gravar_sancoes(sessao: Session, lista, coleta_id, arquivo_id, registros) ->
 
 
 def _gravar_licitacoes(sessao: Session, fonte: Fonte, coleta_id, arquivo_id, desde, registros) -> Resultado:
+    resultado = _gravar_cada_licitacao(sessao, fonte, coleta_id, arquivo_id, registros)
+    resultado.sumidos = sessao.execute(
+        update(Licitacao)
+        .where(
+            Licitacao.fonte_id == fonte.id,
+            Licitacao.chave_fonte >= desde,  # a chave começa pelo ano
+            Licitacao.ultima_coleta_id != coleta_id,
+            Licitacao.sumiu_em.is_(None),
+        )
+        .values(sumiu_em=_agora())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    return resultado
+
+
+def _gravar_cada_licitacao(sessao: Session, fonte: Fonte, coleta_id, arquivo_id, registros) -> Resultado:
     consulta = select(Licitacao).filter_by(fonte_id=fonte.id).options(joinedload(Licitacao.registro))
     gravadas = {licitacao.chave_fonte: licitacao for licitacao in sessao.scalars(consulta)}
     pessoas = {_chave_da_pessoa(p.tipo, p.documento, p.nome_busca): p for p in sessao.scalars(select(Pessoa))}
@@ -452,17 +571,6 @@ def _gravar_licitacoes(sessao: Session, fonte: Fonte, coleta_id, arquivo_id, des
         sessao.add(licitacao)
         sessao.flush()
         _trocar_participantes(sessao, licitacao.id, participantes, pessoas)
-    resultado.sumidos = sessao.execute(
-        update(Licitacao)
-        .where(
-            Licitacao.fonte_id == fonte.id,
-            Licitacao.chave_fonte >= desde,  # a chave começa pelo ano
-            Licitacao.ultima_coleta_id != coleta_id,
-            Licitacao.sumiu_em.is_(None),
-        )
-        .values(sumiu_em=_agora())
-        .execution_options(synchronize_session=False)
-    ).rowcount
     return resultado
 
 
@@ -493,14 +601,20 @@ def _trocar_participantes(sessao: Session, licitacao_id: int, participantes: lis
 
 
 def _ligar_contratos(sessao: Session, ibge: str) -> None:
-    """Liga cada contrato do portal à licitação de onde saiu, por número, ano e contratado."""
+    """Liga cada contrato do portal à licitação de onde saiu, por número, ano e contratado.
+
+    Se o tribunal não tem a licitação, vale o tipo lido no PDF do próprio contrato.
+    """
     consulta = (
         select(Licitacao.id, RegistroBruto.dados_json)
         .join(RegistroBruto, RegistroBruto.id == Licitacao.registro_id)
         .where(Licitacao.prefeitura_ibge == ibge, Licitacao.sumiu_em.is_(None))
     )
-    de_onde, pelo_objeto = {}, {}
+    de_onde, pelo_objeto, no_pdf = {}, {}, {}
     for licitacao_id, original in sessao.execute(consulta):
+        if "contrato" in original:
+            no_pdf[original["contrato"]] = licitacao_id
+            continue
         # Um arquivo gravado por uma versão anterior não traz o objeto.
         for numero, ano, documento, *objeto in original["contratos"]:
             de_onde[int(numero), ano, _raiz(documento)] = licitacao_id
@@ -510,7 +624,7 @@ def _ligar_contratos(sessao: Session, ibge: str) -> None:
     for contrato in sessao.scalars(contratos):
         numero, _, ano = contrato.numero.partition("/")
         if not numero.isdigit():
-            contrato.licitacao_id = None
+            contrato.licitacao_id = no_pdf.get(contrato.chave_fonte)
             continue
         fornecedor = contrato.fornecedor
         documento = fornecedor and fornecedor.documento
@@ -520,7 +634,7 @@ def _ligar_contratos(sessao: Session, ibge: str) -> None:
         if not licitacao_id and (not documento or fornecedor.nome_busca.startswith("CONSORCIO ")):
             objeto = licitacon.inicio_do_objeto(contrato.objeto)
             licitacao_id = pelo_objeto.get((int(numero), ano, objeto))
-        contrato.licitacao_id = licitacao_id or None
+        contrato.licitacao_id = licitacao_id or no_pdf.get(contrato.chave_fonte)
 
 
 def _raiz(documento: str | None) -> str | None:

@@ -210,10 +210,25 @@ def _link_contrato(prefeitura: Prefeitura, contrato: dict) -> str:
     return urljoin(prefeitura.url_base, f"wpinfocontrato?{contrato['codigo']},{contrato['id']}")
 
 
-def _obter(url: str) -> bytes:
+def anexo_do_contrato(original: dict) -> str | None:
+    anexos = original["detalhe"]["anexos"]
+    return next((codigo for codigo, nome in anexos if nome.strip().upper().startswith("CONTRATO")), None)
+
+
+def baixar_anexo(url: str, anexo: str) -> bytes:
+    # O PDF só existe no servidor que gerou a página, e o portal tem mais de um. O cookie leva ao mesmo.
+    abrir = urllib.request.build_opener(urllib.request.HTTPCookieProcessor()).open
+    tabelas = _tabelas(_obter(url, abrir).decode("utf-8"))
+    link = next((resto[0] for codigo, _, *resto in tabelas.get("anexo", []) if codigo == anexo), None)
+    if not link:
+        raise LayoutInesperado(f"A página {url} não traz o anexo {anexo}")
+    return _obter(urljoin(url, link), abrir)
+
+
+def _obter(url: str, abrir=urllib.request.urlopen) -> bytes:
     for tentativa in range(1, TENTATIVAS + 1):
         try:
-            with urllib.request.urlopen(url, timeout=60) as resposta:
+            with abrir(url, timeout=60) as resposta:
                 return resposta.read()
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             if tentativa == TENTATIVAS:
@@ -304,15 +319,19 @@ def _numero(valor: str) -> tuple[int, str]:
     return int(numero), ano.strip()
 
 
+def _tabelas(pagina: str) -> dict[str, list]:
+    return {
+        nome: json.loads(html.unescape(valor))
+        for nome, valor in re.findall(r"name=\"Grid(\w+)ContainerDataV\" value='(.*?)'/>", pagina, re.DOTALL)
+    }
+
+
 def _detalhe(pagina: str) -> dict:
     campos = {
         nome: html.unescape(re.sub(r"<[^>]+>", "", valor)).strip()
         for nome, valor in re.findall(r'<span[^>]*id="span_v(\w+)"[^>]*>(.*?)</span>', pagina, re.DOTALL)
     }
-    tabelas = {
-        nome: json.loads(html.unescape(valor))
-        for nome, valor in re.findall(r"name=\"Grid(\w+)ContainerDataV\" value='(.*?)'/>", pagina, re.DOTALL)
-    }
+    tabelas = _tabelas(pagina)
     # O link do anexo é temporário: o portal gera outro a cada visita.
     anexos = [anexo[:2] for anexo in tabelas.pop("anexo", [])]
     try:

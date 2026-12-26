@@ -14,9 +14,11 @@ import xlwt
 from fiscaliza.cadastro import Prefeitura
 from fiscaliza.coletores import abaco
 from portais.cidade import Cidade
+from portais.pdf import contrato_em_pdf
 from portais.servidor import Portal
 
 POR_PAGINA = 2
+SERVIDOR = "TRNASCOOKIE=servidor29"
 PAGINA = """<!DOCTYPE html><meta charset="utf-8">
 %(filtros)s
 <select id="vNREGISTROSPORPAGINA" onchange="enviar()"><option>15</option><option>30</option></select>
@@ -58,7 +60,7 @@ def pagina_detalhe(c) -> str:
         "CONTRATOFORNECEDORNOME": c["credor"],
     }
     spans = "".join(f'<span id="span_v{k}">{html.escape(v)}</span>' for k, v in campos.items())
-    anexos = html.escape(json.dumps([["9", "CONTRATO", "/PublicTempStorage/1.pdf"]]))
+    anexos = html.escape(json.dumps([["9", "CONTRATO", f"/PublicTempStorage/{c.get('chave', 1)}.pdf"]]))
     return f'{spans}<input type="hidden" name="GridanexoContainerDataV" value=\'{anexos}\'/>'
 
 
@@ -71,6 +73,9 @@ def _valor(centavos: int) -> str:
 
 
 class PortalAbaco(Portal):
+    # São vários servidores, e o PDF só existe no que gerou a página. O cookie diz qual é.
+    cabecalhos = {"Set-Cookie": SERVIDOR}
+
     def __init__(self):
         self.dados, self.paginas_abertas, self.layout_mudou = Cidade(), [], False
         self._filtro: dict[str, str] = {}
@@ -95,7 +100,10 @@ class PortalAbaco(Portal):
             self.paginas_abertas.append(chave)
             c = next(c for c in self.dados.contratos if c.chave == chave)
             detalhe = {"numero": f"{c.numero:06d}/{c.ano}", "documento": c.documento, "credor": c.fornecedor}
+            detalhe["chave"] = c.chave
             return 200, "text/html", pagina_detalhe(detalhe).encode()
+        if nome.startswith("PublicTempStorage/") and SERVIDOR in self.pedido.get("Cookie", ""):
+            return 200, "application/pdf", contrato_em_pdf(f"objeto do contrato {nome}, PREGÃO ELETRÔNICO")
         return 404, "text/plain", b""
 
     def _pagina(self, conjunto):
