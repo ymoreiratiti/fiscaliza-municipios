@@ -26,7 +26,8 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
 | Tarefa rosa, "Falta coletar" | Nada. A regra roda quando a carga que falta terminar |
 | "O portal mudou" ou "Colunas mudaram" | O portal mudou de formato, e o conector precisa de ajuste. Abra uma issue sem dados pessoais |
 | "mudou na Receita depois de listado" | Use **Clear** em **Listar os arquivos** |
-| "Não estão mais em", com nomes de zips | A pasta `dados/` foi trocada ou apagada no meio da carga. Use **Clear** em **Baixar o arquivo**, com **Downstream** marcado |
+| "Não estão mais em", com nomes de zips | A pasta `dados/` foi trocada ou apagada no meio da carga. Use **Clear** nas tarefas com esses nomes, com **Downstream** marcado |
+| "A Receita mudou os arquivos" ou "meses mais novos estão incompletos" | A Receita trocou os nomes ou a quantidade. É preciso ajustar `fiscaliza/receita/layout.py` |
 | Tarefa da Receita morre sem mensagem | Faltou memória ou disco. Veja abaixo |
 | `dados/senha.json` não aparece | Veja `docker compose logs airflow` |
 
@@ -37,7 +38,8 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
 - **CEIS e CNEP:** a lista nacional do dia, com as punições em vigor. As que saem da lista continuam no banco.
 - **Inconsistências:** busca o cadastro dos fornecedores na base da Receita e executa cada regra. Roda de novo quando chegam
   contratos, listas ou um mês novo da Receita.
-- **Receita:** 37 arquivos, 8 GB. Confere toda semana e só baixa quando há um mês novo completo. Se o download cai,
+- **Receita:** 37 arquivos, 8 GB. Confere toda semana e só baixa quando há um mês novo completo, com uma tarefa
+  para cada arquivo e três downloads por vez. Se o download cai,
   continua de onde parou. A base em uso só é trocada depois que a nova foi conferida.
 
 A lista de contratos não mostra mudanças que só aparecem na página de cada um, como um anexo novo. Para pegá-las, use

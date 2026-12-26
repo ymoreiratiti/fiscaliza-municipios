@@ -127,8 +127,8 @@ def gerar_base(
     zips = pasta_dos_zips(config.pasta, mes)
     if sumiram := [z for z in ZIPS if not (zips / z).is_file()]:
         raise FaltamZips(
-            f"Não estão mais em {zips}: {', '.join(sumiram)}. Use Clear na tarefa Baixar o arquivo, com"
-            " Downstream marcado. Os que estão na pasta não são baixados de novo."
+            f"Não estão mais em {zips}: {', '.join(sumiram)}. Use Clear nas"
+            " tarefas com esses nomes, com Downstream marcado."
         )
 
     nova = config.pasta / f"cnpj-{mes}-{datetime.now(UTC):%Y%m%d%H%M%S}.duckdb"

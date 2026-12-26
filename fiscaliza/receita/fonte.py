@@ -53,7 +53,13 @@ class Receita:
 
     def arquivos(self, mes: str) -> dict[str, Arquivo]:
         itens = {}
-        for nome, item in self._listar(f"{mes}/"):
+        listados = self._listar(f"{mes}/")
+        if novos := sorted(nome for nome, _ in listados if nome.endswith(".zip") and nome not in ZIPS):
+            raise ErroNaFonte(
+                f"A Receita mudou os arquivos de {mes}. Não conheço: {', '.join(novos)}."
+                " É preciso ajustar fiscaliza/receita/layout.py."
+            )
+        for nome, item in listados:
             if nome in ZIPS:
                 itens[nome] = Arquivo(
                     nome,
@@ -65,10 +71,17 @@ class Receita:
 
     def mes_completo_mais_novo(self) -> str:
         """A Receita publica os arquivos aos poucos, então o mês mais novo pode estar pela metade."""
-        for mes in self.meses()[:3]:
-            if len(self.arquivos(mes)) == len(ZIPS):
+        faltam = {}
+        for mes in self.meses()[:2]:
+            arquivos = self.arquivos(mes)
+            faltam[mes] = [nome for nome in ZIPS if nome not in arquivos]
+            if not faltam[mes]:
                 return mes
-        raise ErroNaFonte("Nenhum dos três meses mais novos tem todos os arquivos.")
+        detalhe = "; ".join(f"{mes}: {', '.join(nomes)}" for mes, nomes in faltam.items())
+        raise ErroNaFonte(
+            f"Os dois meses mais novos estão incompletos. Faltam em {detalhe}."
+            " A Receita pode ter mudado os nomes, em fiscaliza/receita/layout.py."
+        )
 
     def baixar(self, mes: str, arquivo: Arquivo, destino: Path) -> None:
         """Baixa a partir do que já veio antes, guardado num arquivo .part ao lado do destino.

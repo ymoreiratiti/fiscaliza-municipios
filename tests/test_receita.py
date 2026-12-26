@@ -234,6 +234,16 @@ def test_fonte_ignora_mes_incompleto(receita):
     assert receita.nova().mes_completo_mais_novo() == "2026-11"
 
 
+def test_nome_ou_quantidade_diferente_na_receita_vira_aviso_claro(receita):
+    receita.falsa.meses = {"2026-12": [*ZIPS, "Empresas10.zip"], "2026-11": list(ZIPS)}
+    with pytest.raises(ErroNaFonte, match=r"Não conheço: Empresas10.zip"):
+        receita.nova().mes_completo_mais_novo()
+    sem = [nome for nome in ZIPS if nome != "Simples.zip"]
+    receita.falsa.meses = {"2026-12": sem, "2026-11": sem}
+    with pytest.raises(ErroNaFonte, match=r"Faltam em 2026-12: Simples.zip; 2026-11: Simples.zip"):
+        receita.nova().mes_completo_mais_novo()
+
+
 def test_download_continua_de_onde_parou_em_outra_tentativa(receita, zips):
     arquivo = receita.listar()
     receita.falsa.quedas = [50, 30]

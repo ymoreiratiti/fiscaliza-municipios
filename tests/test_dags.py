@@ -5,6 +5,8 @@ from pathlib import Path
 import pendulum
 import pytest
 
+from fiscaliza.receita.layout import ZIPS
+
 DAGS = Path(__file__).parents[1] / "dags"
 
 
@@ -76,14 +78,25 @@ def test_inconsistencias_rodam_quando_chega_dado_novo(dags):
 
 
 def test_receita_so_troca_a_base_no_fim(dags):
-    assert ordem(dags["receita"]) == {
-        "escolher_mes": {"listar_arquivos", "baixar", "gerar_base", "comparar", "trocar_base"},
-        "listar_arquivos": {"baixar", "gerar_base"},
-        "baixar": {"gerar_base"},
+    tarefas = ordem(dags["receita"])
+    downloads = {tarefa: tarefas.pop(tarefa) for tarefa in list(tarefas) if tarefa.startswith("baixar.")}
+    assert tarefas == {
+        "escolher_mes": {"listar_arquivos", "gerar_base", "comparar", "trocar_base", *downloads},
+        "listar_arquivos": {"gerar_base", *downloads},
         "gerar_base": {"comparar", "trocar_base"},
         "comparar": {"trocar_base"},
         "trocar_base": set(),
     }
+    assert all(depois == {"gerar_base"} for depois in downloads.values())
+
+
+def test_cada_arquivo_da_receita_tem_a_propria_tarefa(dags):
+    dag = dags["receita"]
+    downloads = [tarefa for tarefa in dag.tasks if tarefa.task_id.startswith("baixar.")]
+    assert sorted(tarefa.task_display_name for tarefa in downloads) == sorted(ZIPS)
+    assert dag.max_active_tasks == 3
+    fila = [t.task_display_name for t in sorted(downloads, key=lambda t: -t.priority_weight)]
+    assert fila[:4] == ["Estabelecimentos0.zip", "Empresas0.zip", "Socios0.zip", "Estabelecimentos1.zip"]
 
 
 def test_maquina_desligada_por_semanas_roda_uma_vez_so_quando_volta(dags, monkeypatch):
