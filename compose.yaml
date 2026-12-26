@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    init: true
+    ipc: host # recomendado pelo Playwright para o Chromium
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./dados:/app/dados
+      - ./prefeituras.toml:/app/prefeituras.toml:ro
