@@ -10,10 +10,19 @@ podem ser repetidas sem baixar de novo e sem duplicar dados.
 
 from datetime import timedelta
 
-from airflow.sdk import DAG, Param, get_current_context, task, task_group
+from airflow.sdk import (
+    DAG,
+    Asset,
+    AssetOrTimeSchedule,
+    CronTriggerTimetable,
+    Param,
+    get_current_context,
+    task,
+    task_group,
+)
 
 from fiscaliza.cadastro import Prefeitura
-from fiscaliza.orquestracao import BANCO, DADOS, MES, PADRAO
+from fiscaliza.orquestracao import BANCO, BASE_DA_RECEITA, DADOS, MES, PADRAO
 
 LISTAS_DE_PUNIDOS = ["CEIS", "CNEP"]
 OPCOES = {
@@ -96,6 +105,34 @@ def coletar(prefeitura: Prefeitura, conjunto: str, opcao: str) -> None:
     gravar(baixar(escolher_periodo()))
 
 
+@task_group(group_id="cadastros")
+def consultar_receita(ibge: str) -> None:
+    @task(task_display_name="Procurar os fornecedores na Receita")
+    def baixar(ibge: str) -> int:
+        from airflow.sdk.exceptions import AirflowSkipException
+
+        from fiscaliza import banco, carga
+
+        try:
+            coleta_id = carga.baixar_cadastros(banco.abrir(BANCO), ibge, DADOS)
+        except carga.SemBaseDaReceita as erro:
+            # Na primeira vez, a carga da Receita ainda está rodando. Ela dispara esta DAG quando termina.
+            raise AirflowSkipException(str(erro)) from erro
+        if coleta_id is None:
+            raise AirflowSkipException("Todos os fornecedores já estão no banco com a base em uso")
+        return coleta_id
+
+    @task(task_display_name="Gravar no banco")
+    def gravar(coleta_id: int) -> dict:
+        from dataclasses import asdict
+
+        from fiscaliza import banco, carga
+
+        return asdict(carga.gravar_cadastros(banco.abrir(BANCO), coleta_id, DADOS))
+
+    gravar(baixar(ibge))
+
+
 @task(task_display_name="Listar as regras", trigger_rule="none_failed")
 def listar_regras(ibge: str) -> list[str]:
     from fiscaliza import banco, cruzar
@@ -131,7 +168,10 @@ def criar_dag(prefeitura: Prefeitura, agenda: str) -> DAG:
         f"prefeitura_{prefeitura.ibge}",
         dag_display_name=f"{prefeitura.nome}/{prefeitura.uf} ({prefeitura.ibge})",
         description="Coleta os dados, executa as regras e resume o que há no banco",
-        schedule=agenda,
+        schedule=AssetOrTimeSchedule(
+            timetable=CronTriggerTimetable(agenda, timezone="America/Sao_Paulo"),
+            assets=[Asset(BASE_DA_RECEITA)],
+        ),
         tags=["prefeitura", prefeitura.provedor],
         params=OPCOES,
         doc_md=__doc__,
@@ -143,6 +183,7 @@ def criar_dag(prefeitura: Prefeitura, agenda: str) -> DAG:
         executar_regra.expand(codigo=regras) >> resumo
         if "contratos" in prefeitura.paginas:
             contratos = task_group(group_id="contratos")(coletar)(prefeitura, "contratos", "ano")
+            contratos >> consultar_receita(prefeitura.ibge) >> regras
             contratos >> regras
         if "servidores" in prefeitura.paginas:
             # Nenhuma regra usa a folha ainda, então uma falha nela não impede o cruzamento.

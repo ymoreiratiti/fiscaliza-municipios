@@ -15,23 +15,31 @@ from sqlalchemy.orm import Session, joinedload
 
 from fiscaliza import banco as bd
 from fiscaliza.cadastro import Prefeitura
-from fiscaliza.coletores import COLETORES, cgu
+from fiscaliza.coletores import COLETORES, cgu, receita
 from fiscaliza.coletores.registro import Registro
 from fiscaliza.modelos import (
     ArquivoOrigem,
     Coleta,
+    Contato,
     Contrato,
     ContratoVersao,
+    Empresa,
     Pessoa,
     RegistroBruto,
     Sancao,
     ServidorMes,
 )
 from fiscaliza.normalizar import nome_busca
+from fiscaliza.receita.carga import base_atual, mes_carregado
+from fiscaliza.receita.config import Config
 
 
 def _agora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class SemBaseDaReceita(RuntimeError):
+    pass
 
 
 @dataclass
@@ -104,6 +112,46 @@ def gravar_sancoes(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
     def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
         registros = _ler(cgu.ler(coleta.conjunto, pasta / arquivo.caminho))
         return _gravar_sancoes(sessao, coleta.conjunto, coleta.id, arquivo.id, registros)
+
+    return _gravar(banco, coleta_id, gravar)
+
+
+def baixar_cadastros(banco: Engine, ibge: str, pasta: Path) -> int | None:
+    """Consulta na base da Receita os fornecedores da prefeitura que faltam ou mudaram de mês.
+
+    Devolve None se todos já estão no banco com o mês da base em uso.
+    """
+    config = Config(pasta / "receita-federal")
+    base, mes = base_atual(config.pasta), mes_carregado(config.pasta)
+    if base is None:
+        raise SemBaseDaReceita("A base da Receita ainda não foi carregada")
+    atualizadas = select(Empresa.pessoa_id).where(Empresa.referencia == mes)
+    with Session(banco) as sessao, sessao.begin():
+        cnpjs = sessao.scalars(
+            select(Pessoa.documento)
+            .join(Contrato, Contrato.fornecedor_id == Pessoa.id)
+            .where(Contrato.prefeitura_ibge == ibge, Pessoa.tipo == "PJ", Pessoa.id.not_in(atualizadas))
+            .distinct()
+        ).all()
+        if not cnpjs:
+            return None
+        fonte_id = bd.registrar_fonte_nacional(sessao, "receita-cnpj", config.pagina_da_fonte).id
+    return _baixar(
+        banco,
+        fonte_id=fonte_id,
+        conjunto=receita.CONJUNTO,
+        periodo=mes,
+        pasta=pasta,
+        nome=f"receita-federal/fornecedores/{ibge}-{mes}",
+        extensao=".json",
+        url=config.pagina_da_fonte,
+        baixar=lambda caminho: receita.baixar(base, cnpjs, caminho),
+    )
+
+
+def gravar_cadastros(banco: Engine, coleta_id: int, pasta: Path) -> Resultado:
+    def gravar(sessao: Session, coleta: Coleta, arquivo: ArquivoOrigem) -> Resultado:
+        return _gravar_cadastros(sessao, arquivo.id, _ler(receita.ler(pasta / arquivo.caminho)))
 
     return _gravar(banco, coleta_id, gravar)
 
@@ -296,6 +344,30 @@ def _gravar_sancoes(sessao: Session, lista, coleta_id, arquivo_id, registros) ->
         .values(sumiu_em=_agora())
         .execution_options(synchronize_session=False)
     ).rowcount
+    return resultado
+
+
+def _gravar_cadastros(sessao: Session, arquivo_id, registros) -> Resultado:
+    resultado = Resultado(total=len(registros))
+    for registro in registros:
+        campos = registro.dados
+        pessoa = sessao.scalars(select(Pessoa).filter_by(tipo="PJ", documento=campos["cnpj"])).one()
+        empresa = sessao.get(Empresa, pessoa.id)
+        if empresa is None:
+            resultado.novos += 1
+            empresa = Empresa(pessoa_id=pessoa.id)
+            sessao.add(empresa)
+        elif empresa.registro.dados_json != registro.original:
+            resultado.alterados += 1
+        for campo in ("abertura", "situacao", "cnae", "referencia"):
+            setattr(empresa, campo, campos[campo])
+        empresa.registro = RegistroBruto(**_original(arquivo_id, registro))
+        sessao.flush()
+        sessao.execute(delete(Contato).filter_by(empresa_id=pessoa.id))
+        # Dois CPFs mascarados podem ficar iguais, então a chave é conferida de novo.
+        contatos = {(c["tipo"], c["busca"]): c for c in campos["contatos"]}
+        if contatos:
+            sessao.execute(insert(Contato), [c | {"empresa_id": pessoa.id} for c in contatos.values()])
     return resultado
 
 

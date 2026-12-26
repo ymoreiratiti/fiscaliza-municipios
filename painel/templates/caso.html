@@ -1,10 +1,20 @@
 {% extends "base.html" %}
-{% block titulo %}{{ caso.pessoa.nome }}{% endblock %}
+{% block titulo %}{{ caso.nome }}{% endblock %}
 {% block corpo %}
+{% macro conta(nota) %}
+<ul class="conta">{% for pontos, motivo in nota.parcelas %}<li><span class="numero">{{ "%+d" | format(pontos) }}</span> {{ motivo }}</li>{% endfor %}</ul>
+{% endmacro %}
 {% set destino = {'regra': caso.regra.codigo, 'ibge': caso.prefeitura.ibge, 'pessoa_id': caso.pessoa.id} %}
-<h1>{{ caso.pessoa.nome }}</h1>
-<p>{{ caso.pessoa.documento | documento }}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
+<h1>{{ caso.nome }}</h1>
+<p>{% for p in caso.fornecedores %}{{ p.documento | documento }}{{ ", " if not loop.last }}{% endfor %}. {{ caso.regra.titulo }} em {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}: {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }}, {{ caso.valor_centavos | reais }} somados.</p>
 <p class="ressalva"><strong>Antes de decidir:</strong> {{ caso.regra.ressalva }} Abra as fontes de cada indício e confira.</p>
+
+<h2>Notas do caso</h2>
+<div class="notas">
+  <section><h3>Confiança {{ caso.confianca.valor }}, {{ caso.confianca.faixa }}</h3>{{ conta(caso.confianca) }}{% if caso.itens | length > 1 %}<p class="dados">É a nota do indício mais forte.</p>{% endif %}</section>
+  <section><h3>Relevância {{ caso.relevancia.valor }}, {{ caso.relevancia.faixa }}</h3>{{ conta(caso.relevancia) }}</section>
+</div>
+<p class="dados">As notas só ordenam a fila. Não são a chance de haver irregularidade e não vão para o dossiê.</p>
 
 <h2>Indícios</h2>
 <form method="post" action="{{ url_for('revisar', **destino) }}">
@@ -14,8 +24,9 @@
     <input type="checkbox" name="indicio" value="{{ item.indicio.id }}" id="i{{ item.indicio.id }}">
     <div>
       <label for="i{{ item.indicio.id }}">{{ item.indicio.resumo }}</label>
-      <p class="dados">Valor: {{ item.indicio.valor_centavos | reais }}. Confiança: {{ {'alta': 'alta', 'media': 'média', 'baixa': 'baixa'}[item.indicio.confianca] }}.
+      <p class="dados">Valor: {{ item.indicio.valor_centavos | reais }}. Confiança: {{ item.confianca.valor }}, {{ item.confianca.faixa }}.
         <strong class="{{ item.situacao }}">{{ situacoes[item.situacao] }}</strong>{% if item.revisao %}: {{ item.revisao.motivo }}{% endif %}</p>
+      {% if caso.itens | length > 1 %}<details><summary>De onde vem a nota</summary>{{ conta(item.confianca) }}</details>{% endif %}
       <ul class="fontes">
       {% for registro, arquivo in item.fontes %}
         <li><a href="{{ registro.url_fonte }}" target="_blank" rel="noopener noreferrer">{{ registro.url_fonte }}</a><br><small>Coletado em {{ arquivo.baixado_em | momento }}.{% if registro.consulta %} {{ registro.consulta }}{% endif %}</small></li>

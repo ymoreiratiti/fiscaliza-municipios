@@ -66,11 +66,12 @@ Para atualizar, rode `git pull` e `docker compose up -d --build --remove-orphans
 | --- | --- | --- |
 | Canoas/RS | Ábaco | Contratos do ano, com CNPJ e link direto, e folha de servidores do mês |
 | Todas | CGU | Empresas e pessoas punidas no país (CEIS e CNEP) |
-| Todas | Receita Federal | Empresas, estabelecimentos e sócios de todo o país, ainda sem regra que os use |
+| Todas | Receita Federal | Empresas, estabelecimentos e sócios de todo o país |
 
 | Regra | O que aponta |
 | --- | --- |
 | `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
+| `fornecedores-ligados` | Fornecedores diferentes da mesma prefeitura com o mesmo endereço, telefone ou e-mail na Receita |
 
 O resultado aparece num painel com senha, que roda na sua máquina. Nada é publicado na internet.
 
@@ -81,11 +82,14 @@ sozinhas na primeira vez e se repetem toda semana.
 
 | DAG | Quando | Etapas |
 | --- | --- | --- |
-| Uma por prefeitura, como Canoas/RS (4304606) | Segunda, 4h | Contratos, folha, listas de punidos, regras e resumo |
+| Uma por prefeitura, como Canoas/RS (4304606) | Segunda, 4h, e quando há base nova da Receita | Contratos, folha, listas de punidos, cadastro dos fornecedores, regras e resumo |
 | Base de CNPJ da Receita Federal | Domingo, 1h | Escolhe o mês, baixa cada arquivo, gera a base e a põe em uso |
 | Preparar o banco | Sempre que o Airflow liga | Cria o banco ou atualiza as tabelas |
 
-Os horários são de Brasília. Uma tarefa que falha é tentada de novo sozinha, com espera entre as tentativas, e fica
+Os horários são de Brasília. Na primeira vez, a prefeitura termina antes da carga da Receita, e a regra
+`fornecedores-ligados` ainda não avalia ninguém. Quando a carga acaba, a DAG da prefeitura roda de novo sozinha.
+
+Uma tarefa que falha é tentada de novo sozinha, com espera entre as tentativas, e fica
 vermelha se não der certo. Para ver o motivo, clique nela e abra os logs. Para repetir só o que falhou, use **Clear** na
 tarefa. Rodar de novo não duplica dados.
 
@@ -115,7 +119,7 @@ Tudo fica em `dados/`, com uma pasta por origem:
 | `fiscaliza.db` | Banco principal, com o que foi coletado, os indícios e as suas decisões |
 | `prefeituras/<código do IBGE>/` | Arquivos originais de cada portal |
 | `ceis/` e `cnep/` | Listas de punidos da CGU, como vieram |
-| `receita-federal/` | Base de CNPJ e, durante a carga, os zips |
+| `receita-federal/` | Base de CNPJ, o cadastro dos fornecedores consultados e, durante a carga, os zips |
 | `dossies/` | PDFs gerados no painel |
 
 A [documentação dos dados](docs/dados.md) descreve as pastas, os dois bancos e o modelo entidade-relacionamento.
@@ -151,19 +155,65 @@ página de contrato com pessoa física também não, porque mostra o CPF inteiro
 
 ## Regras
 
-Cada regra é um arquivo SQL em `fiscaliza/regras/`. As primeiras linhas trazem `titulo`, `fundamento` e
-`ressalva`, e a consulta devolve as colunas descritas em `fiscaliza/cruzar.py`. Para incluir uma regra,
-acrescente um arquivo e rode `docker compose up -d --build`. Ela vira uma tarefa a mais na DAG. Se uma regra muda, ela vira outra versão e seus indícios precisam de nova revisão.
+Cada regra é um arquivo SQL em `fiscaliza/regras/`. As primeiras linhas trazem `titulo`, `fundamento`, `ressalva`, a
+`gravidade` e os pesos da nota, e a consulta devolve as colunas descritas em `fiscaliza/cruzar.py`. Para incluir uma
+regra, acrescente um arquivo e rode `docker compose up -d --build`. Ela vira uma tarefa a mais na DAG. Se a consulta de
+uma regra muda, ela vira outra versão e seus indícios precisam de nova revisão. Mudar só a gravidade ou os pesos refaz as
+notas e mantém as revisões.
 
-A confiança diz o quanto os dados sustentam o indício, não a gravidade dele. Em `empresa-punida-contratada`:
+### Notas de confiança e de relevância
 
-- **alta:** inidoneidade ou punição válida em todo o país, ou aplicada pela própria prefeitura;
-- **média:** suspensão da Lei 8.666 dada por outro órgão, ou punição sem alcance informado. O STJ entende que
-  a suspensão vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu;
-- **baixa:** o contrato não informa a data de início, mas a punição cobria o ano inteiro.
+Cada caso tem duas notas, de 0 a 100, e o painel mostra a conta de cada uma. De 70 para cima é alta, e abaixo de 40,
+baixa. A fila é ordenada pela multiplicação das duas, com os casos descartados no fim. As notas só ordenam a fila: não são
+a chance de haver irregularidade, e não vão para o dossiê.
 
+**Confiança** é o quanto os dados sustentam o indício. Cada regra tem os próprios fatores, e o caso fica com a nota do
+indício mais forte que não foi descartado.
+
+**Relevância** é o quanto vale investigar primeiro. A conta é a mesma para todas as regras, em `fiscaliza/notas.py`:
+
+| Parte | Pontos |
+| --- | --- |
+| Gravidade da regra | 35 para empresa punida, 15 para fornecedores ligados |
+| Valor somado dos contratos | 10 com qualquer valor, 20 a partir de R$ 65 mil, 35 a partir de R$ 500 mil, 50 a partir de R$ 5 milhões |
+| Outras regras que apontam um fornecedor do caso | 15 por regra, até 30 |
+
+### `empresa-punida-contratada`
+
+| Fator da confiança | Pontos |
+| --- | --- |
+| Mesmo CNPJ no contrato e na punição | 60 |
+| Punição de outra unidade da mesma empresa | 55 |
+| Pessoa física com o mesmo nome e a mesma parte visível do CPF | 30 |
+| Punição que vale em todo o país ou dada pela própria prefeitura | 35 |
+| Suspensão da Lei 8.666 dada por outro órgão, ou punição sem alcance informado | 5 |
+| Contrato sem data de início, num ano inteiro coberto pela punição | −60 |
+
+O STJ entende que a suspensão da Lei 8.666 vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.
 Punições restritas a outro órgão ou município não entram, porque não impedem o contrato. As listas da CGU
 trazem só o que está vigente no dia. Uma punição que terminou antes da primeira coleta não é vista.
+
+### `fornecedores-ligados`
+
+Compara o cadastro dos fornecedores da mesma prefeitura na base da Receita. Matriz e filiais contam como uma empresa só.
+Cada par de empresas é um indício. Quanto mais empresas ativas no país usam o mesmo contato, menos ele vale, porque prédio
+comercial, coworking e escritório de contabilidade são divididos sem nada de errado:
+
+| Contato igual | Até 3 empresas no país | 4 a 10 | 11 a 50 | Mais de 50 |
+| --- | --- | --- | --- | --- |
+| E-mail | 40 | 25 | 10 | 0 |
+| Telefone | 30 | 15 | 5 | 0 |
+| Endereço, com o complemento | 30 | 15 | 5 | 0 |
+| Só o prédio | 10 | 5 | 0 | 0 |
+
+- Se o e-mail parece ser de um escritório de contabilidade, a nota perde 25.
+- Só o prédio igual, ou só contatos usados por mais de 50 empresas, não gera indício.
+- Endereço sem complemento usa a contagem do prédio inteiro. Endereço sem número só é comparado se o complemento localizar,
+  como em "KM 5".
+- A rua precisa estar escrita igual, fora acentos e maiúsculas. Uma abreviação diferente pode esconder uma ligação.
+
+Dividir um contato não é irregular. O que merece verificação é se as empresas disputaram a mesma licitação ou cotação como
+concorrentes, o que os dados coletados ainda não mostram.
 
 ## Mexer no código
 
@@ -192,7 +242,7 @@ migration a partir de um banco atualizado e refaça os diagramas:
 
 ```sh
 alembic upgrade head
-alembic revision --autogenerate --rev-id 0006 -m "o que mudou"
+alembic revision --autogenerate --rev-id 0007 -m "o que mudou"
 python docs/gerar_diagramas.py
 ```
 

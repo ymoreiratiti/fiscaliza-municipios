@@ -1,27 +1,32 @@
 """Executa as regras de cruzamento e grava os indícios.
 
-Cada regra é um arquivo em `regras/`. As primeiras linhas trazem titulo, fundamento e ressalva, e o SQL
-devolve as colunas de COLUNAS. `confianca` nula significa que faltou um dado para decidir: a linha entra na
-contagem de não avaliados e não vira indício. O SQL pode usar a função nome_busca().
+Cada regra é um arquivo em `regras/`. As primeiras linhas trazem titulo, fundamento, ressalva, gravidade (os
+pontos dela na nota de relevância) e uma linha `peso` para cada fator da nota de confiança. O SQL devolve as
+colunas de COLUNAS e pode usar a função nome_busca().
+
+`fatores` é uma lista JSON de pares, com o código do fator e o motivo escrito para quem revisa. Se for nula,
+faltou um dado para decidir: a linha entra na contagem de não avaliados e não vira indício.
 """
 
 import hashlib
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Engine, case, delete, func, insert, or_, select
+from sqlalchemy import Engine, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
 from fiscaliza.coletores import cgu
 from fiscaliza.formatos import reais
 from fiscaliza.modelos import Coleta, Evidencia, Execucao, Fonte, Indicio, RegistroBruto, Regra
+from fiscaliza.notas import GRAVIDADE_MAXIMA, Nota
 
 PASTA = Path(__file__).with_name("regras")
-COLUNAS = ["chave", "prefeitura_ibge", "pessoa_id", "resumo", "valor_centavos", "confianca", "evidencias"]
+COLUNAS = ["chave", "prefeitura_ibge", "pessoa_id", "resumo", "valor_centavos", "fatores", "evidencias"]
+_NOTAS = re.compile(r"^-- (?:gravidade|peso)\b.*\n", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,16 @@ class ArquivoDeRegra:
     fundamento: str
     ressalva: str
     sql: str
+    gravidade: int
+    pesos: dict[str, int] = field(hash=False)
+
+    @property
+    def sha256(self) -> str:
+        """Muda quando a lógica muda. Ajustar pesos refaz as notas, mas não descarta as revisões."""
+        return hashlib.sha256(_NOTAS.sub("", self.sql).encode()).hexdigest()
+
+    def confianca(self, fatores: str) -> Nota:
+        return Nota.somar((self.pesos[codigo], motivo) for codigo, motivo in json.loads(fatores))
 
 
 @dataclass(frozen=True)
@@ -59,7 +74,13 @@ def carregar(pasta: Path = PASTA) -> list[ArquivoDeRegra]:
         cabecalho = dict(re.findall(r"^-- (titulo|fundamento|ressalva): (.+)$", sql, re.MULTILINE))
         if faltam := {"titulo", "fundamento", "ressalva"} - set(cabecalho):
             raise ValueError(f"{caminho.name} não informa {', '.join(sorted(faltam))}")
-        regras.append(ArquivoDeRegra(codigo=caminho.stem, sql=sql, **cabecalho))
+        gravidade = re.search(r"^-- gravidade: (\d+)$", sql, re.MULTILINE)
+        pesos = {c: int(p) for c, p in re.findall(r"^-- peso (\w+): (-?\d+)$", sql, re.MULTILINE)}
+        if not gravidade or int(gravidade[1]) > GRAVIDADE_MAXIMA or not pesos:
+            raise ValueError(f"{caminho.name} precisa de gravidade, até {GRAVIDADE_MAXIMA}, e de pesos")
+        regras.append(
+            ArquivoDeRegra(caminho.stem, sql=sql, gravidade=int(gravidade[1]), pesos=pesos, **cabecalho)
+        )
     return regras
 
 
@@ -77,11 +98,13 @@ def cruzar(banco: Engine, regra: ArquivoDeRegra) -> Cruzamento:
         }
         achados = novos = 0
         for linha in linhas:
-            if linha["confianca"] is None:
+            if linha["fatores"] is None:
                 continue
             achados += 1
             campos = dict(linha)
             evidencias = set(json.loads(campos.pop("evidencias")))
+            nota = regra.confianca(campos.pop("fatores"))
+            campos |= {"confianca": nota.valor, "confianca_json": nota.parcelas}
             indicio = existentes.get(linha["chave"])
             if indicio is None:
                 novos += 1
@@ -107,11 +130,12 @@ def relatar(banco: Engine, cruzamento: Cruzamento) -> Iterator[str]:
     yield f"{c.regra.titulo}: {c.achados} indícios a verificar, {c.novos} novos"
     yield f"Sem dados para avaliar: {c.nao_avaliados}"
     yield f"Atenção: {c.regra.ressalva}"
-    ordem = case({"alta": 0, "media": 1}, value=Indicio.confianca, else_=2)
     with Session(banco) as sessao:
-        indicios = select(Indicio).filter_by(ultima_execucao_id=c.execucao_id).order_by(ordem, Indicio.chave)
-        for indicio in sessao.scalars(indicios):
-            yield f"[{indicio.confianca}] {indicio.resumo} Valor: {reais(indicio.valor_centavos)}"
+        indicios = select(Indicio).filter_by(ultima_execucao_id=c.execucao_id)
+        for indicio in sessao.scalars(indicios.order_by(Indicio.confianca.desc(), Indicio.chave)):
+            yield f"[confiança {indicio.confianca}] {indicio.resumo} Valor: {reais(indicio.valor_centavos)}"
+            for pontos, motivo in indicio.confianca_json:
+                yield f"  {pontos:+d} {motivo}"
             fontes = select(RegistroBruto).join(Evidencia).where(Evidencia.indicio_id == indicio.id)
             for fonte in sessao.scalars(fontes.order_by(RegistroBruto.id)):
                 yield f"  {fonte.url_fonte}" + (f" ({fonte.consulta})" if fonte.consulta else "")
@@ -119,9 +143,9 @@ def relatar(banco: Engine, cruzamento: Cruzamento) -> Iterator[str]:
 
 def _versao_atual(sessao: Session, regra: ArquivoDeRegra) -> Regra:
     """Uma regra que mudou vira outra versão, e os indícios dela passam por nova revisão."""
-    sha256 = hashlib.sha256(regra.sql.encode()).hexdigest()
     atual = sessao.scalar(select(Regra).filter_by(codigo=regra.codigo, ativa=1))
-    if atual is not None and atual.sql_sha256 == sha256:
+    if atual is not None and atual.sql_sha256 == regra.sha256:
+        atual.gravidade = regra.gravidade
         return atual
     if atual is not None:
         atual.ativa = 0
@@ -132,7 +156,8 @@ def _versao_atual(sessao: Session, regra: ArquivoDeRegra) -> Regra:
         titulo=regra.titulo,
         fundamento=regra.fundamento,
         ressalva=regra.ressalva,
-        sql_sha256=sha256,
+        gravidade=regra.gravidade,
+        sql_sha256=regra.sha256,
         ativa=1,
     )
     sessao.add(nova)

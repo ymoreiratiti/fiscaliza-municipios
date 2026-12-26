@@ -1,7 +1,7 @@
 import re
 
 import pytest
-from conftest import contrato, sancao
+from conftest import contrato, estabelecimento, sancao
 from sqlalchemy.orm import Session
 
 from fiscaliza import banco as bd
@@ -141,6 +141,70 @@ def test_pagina_de_pessoa_fisica_nao_e_fotografada(cruzamento):
     with Session(cruzamento.motor) as sessao:
         (caso,) = casos.listar(sessao)
         assert dossie._paginas(caso) == []
+
+
+A, B, C = "12345678000195", "22222222000102", "33333333000103"
+
+
+@pytest.fixture
+def ligados(cliente, cruzamento):
+    """A padaria punida divide o e-mail com a empresa B, e B divide o telefone com C."""
+    cruzamento.carregar_receita(
+        estabelecimento(A, email="dono@exemplo.invalid"),
+        estabelecimento(B, email="dono@exemplo.invalid", telefone1="34567890"),
+        estabelecimento(C, telefone1="34567890"),
+    )
+    cruzamento.ligar(
+        contrato("1"),
+        contrato("2", numero="0002/2026"),
+        contrato("3", numero="0003/2026", documento=B, nome="EMPRESA B", valor=600_000_00),
+        contrato("4", numero="0004/2026", documento=C, nome="EMPRESA C"),
+    )
+    cliente.casos = re.findall(r'href="(/caso/[^"]+)"', cliente.get("/").text)
+    return cliente
+
+
+def notas(motor):
+    with Session(motor) as sessao:
+        return [(c.nome, c.confianca.valor, c.relevancia.valor) for c in casos.listar(sessao)]
+
+
+def test_casos_altos_nas_duas_notas_ficam_no_topo(ligados, cruzamento):
+    assert notas(cruzamento.motor) == [
+        ("Padaria São José LTDA", 95, 60),  # 35 da regra, 10 do valor e 15 porque a outra regra também aponta
+        ("Padaria São José LTDA e EMPRESA B", 40, 65),
+        ("EMPRESA B e EMPRESA C", 30, 50),
+    ]
+
+
+def test_descartar_tira_o_peso_nos_outros_casos_e_manda_para_o_fim(ligados, cruzamento):
+    revisar(ligados, *ligados.indicios, decisao="descartado")
+    assert notas(cruzamento.motor) == [
+        ("Padaria São José LTDA e EMPRESA B", 40, 50),
+        ("EMPRESA B e EMPRESA C", 30, 50),
+        ("Padaria São José LTDA", 95, 60),
+    ]
+
+
+def test_caso_mostra_de_onde_veio_cada_nota(ligados):
+    texto = re.sub(r"<[^>]+>|\s+", " ", ligados.get(ligados.casos[1]).text)
+    texto = re.sub(" +", " ", texto)
+    assert "Confiança 40, média +40 mesmo e-mail dono@exemplo.invalid. Empresas ativas" in texto
+    assert "Relevância 65, média +15 gravidade" in texto
+    assert "+35 valor dos contratos: R$ 600.020,00 +15 outra regra também aponta" in texto
+
+
+def test_dossie_de_fornecedores_ligados_traz_os_dois_e_nao_traz_notas(ligados):
+    ligados.caso = ligados.casos[1]
+    indicios = re.findall(r'name="indicio" value="(\d+)"', ligados.get(ligados.caso).text)
+    revisar(ligados, *indicios)
+    enviar(ligados, ligados.caso + "/dossie")
+    pdf = ligados.get("/dossie/1.pdf").text
+    assert "Padaria São José LTDA (CNPJ 12.345.678/0001-95) e EMPRESA B (CNPJ 22.222.222/0001-02) que" in pdf
+    assert "0003/2026" in pdf and "0004/2026" not in pdf
+    assert f"Cnpjreva_Solicitacao.asp?cnpj={B}" in pdf
+    assert "onfiança" not in pdf and "elevância" not in pdf
+    assert pdf.count("<h3><a") == 2, "um cadastro da Receita por empresa"
 
 
 def test_formatos():

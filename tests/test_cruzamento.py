@@ -1,9 +1,10 @@
 import pytest
-from conftest import REGRA, contrato, sancao
+from conftest import REGRA, REGRAS, contrato, sancao
 
 from fiscaliza import cruzar
 from fiscaliza.coletores import cgu
 from fiscaliza.coletores.registro import LayoutInesperado
+from fiscaliza.notas import GRAVIDADE_MAXIMA
 
 RESTRITA = {
     "CATEGORIA DA SANÇÃO": "Impedimento/proibição de contratar com prazo determinado",
@@ -46,18 +47,18 @@ def test_coluna_ausente_interrompe_a_coleta(cruzamento):
 @pytest.mark.parametrize(
     ("alteracoes", "confianca"),
     [
-        ({}, ["alta"]),
-        ({cgu.DOCUMENTO: "12345678000276"}, ["alta"]),  # outra filial da mesma empresa
+        ({}, [95]),
+        ({cgu.DOCUMENTO: "12345678000276"}, [90]),  # outra filial da mesma empresa
         ({cgu.DOCUMENTO: "99999999000191"}, []),
-        ({"DATA FINAL SANÇÃO": ""}, ["alta"]),
+        ({"DATA FINAL SANÇÃO": ""}, [95]),
         ({"DATA INÍCIO SANÇÃO": "02/03/2026"}, []),  # punida só depois do contrato
         ({"DATA FINAL SANÇÃO": "28/02/2026"}, []),
         ({"CATEGORIA DA SANÇÃO": "Multa"}, []),
         (RESTRITA, []),
-        (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura Municipal de São Teste (RS)"}, ["alta"]),
-        (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura de São Teste do Sul"}, ["alta"]),
-        (RESTRITA | {"ABRAGÊNCIA DA SANÇÃO": "Sem Informação"}, ["media"]),
-        (RESTRITA | {"FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87, III"}, ["media"]),
+        (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura Municipal de São Teste (RS)"}, [95]),
+        (RESTRITA | {"ÓRGÃO SANCIONADOR": "Prefeitura de São Teste do Sul"}, [95]),
+        (RESTRITA | {"ABRAGÊNCIA DA SANÇÃO": "Sem Informação"}, [65]),
+        (RESTRITA | {"FUNDAMENTAÇÃO LEGAL": "LEI 8666 - ART. 87, III"}, [65]),
     ],
 )
 def test_alcance_e_datas_da_punicao(cruzamento, alteracoes, confianca):
@@ -69,7 +70,7 @@ def test_alcance_e_datas_da_punicao(cruzamento, alteracoes, confianca):
 def test_contrato_com_dados_faltando(cruzamento):
     cruzamento.coletar_sancoes(sancao())
     r = cruzamento.cruzar(contrato("1", inicio=None), contrato("2", documento=None))
-    assert (cruzamento.confiancas(), r.nao_avaliados) == (["baixa"], 1)
+    assert (cruzamento.confiancas(), r.nao_avaliados) == ([35], 1)
 
     cruzamento.coletar_sancoes(sancao(**{"DATA INÍCIO SANÇÃO": "01/06/2026"}), data="2026-12-08")
     r = cruzamento.cruzar(contrato("1", inicio=None))
@@ -91,9 +92,41 @@ def test_indicio_guarda_as_duas_fontes_e_nao_se_repete(cruzamento):
 def test_mudar_a_regra_cria_outra_versao(cruzamento):
     cruzamento.coletar_sancoes(sancao())
     cruzamento.cruzar(contrato())
-    mudada = cruzar.ArquivoDeRegra(**{**REGRA.__dict__, "sql": REGRA.sql + "\n-- mudou"})
+    mudada = cruzar.ArquivoDeRegra(**{**REGRA.__dict__, "sql": REGRA.sql + "\n-- mudou\n"})
     cruzar.cruzar(cruzamento.motor, mudada)
     assert cruzamento.sql.execute("SELECT versao, ativa FROM regra").fetchall() == [(1, 0), (2, 1)]
+
+
+def test_ajustar_pesos_refaz_as_notas_e_mantem_a_revisao(cruzamento):
+    cruzamento.coletar_sancoes(sancao())
+    cruzamento.cruzar(contrato())
+    sql = REGRA.sql.replace("-- gravidade: 35", "-- gravidade: 20").replace(
+        "cnpj_igual: 60", "cnpj_igual: 50"
+    )
+    ajustada = cruzar.ArquivoDeRegra(
+        **{**REGRA.__dict__, "sql": sql, "gravidade": 20, "pesos": REGRA.pesos | {"cnpj_igual": 50}}
+    )
+    assert cruzar.cruzar(cruzamento.motor, ajustada).novos == 0
+    assert cruzamento.confiancas() == [85]
+    assert cruzamento.sql.execute("SELECT versao, ativa, gravidade FROM regra").fetchall() == [(1, 1, 20)]
+
+
+@pytest.mark.parametrize("codigo", REGRAS)
+def test_toda_regra_explica_cada_ponto(codigo):
+    """Um fator sem peso faria a tarefa falhar só quando ele aparecesse."""
+    regra = REGRAS[codigo]
+    assert 0 < regra.gravidade <= GRAVIDADE_MAXIMA
+    assert len(regra.fundamento) > 20 and len(regra.ressalva) > 20
+    for fator in regra.pesos:
+        assert regra.confianca(f'[["{fator}", "motivo"]]').parcelas[0] == (regra.pesos[fator], "motivo")
+
+
+def test_regra_sem_gravidade_ou_peso_e_recusada(tmp_path):
+    texto = "-- titulo: x\n-- fundamento: x\n-- ressalva: x\n"
+    for falta in ("-- gravidade: 10\n", "-- peso a: 1\n", "-- gravidade: 99\n-- peso a: 1\n"):
+        (tmp_path / "r.sql").write_text(texto + falta)
+        with pytest.raises(ValueError, match="gravidade"):
+            cruzar.carregar(tmp_path)
 
 
 def test_nao_cruza_sem_todas_as_fontes(cruzamento):

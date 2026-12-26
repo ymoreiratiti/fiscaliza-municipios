@@ -32,14 +32,21 @@
 <p>Ao {{ tribunal }}<br>Município: {{ caso.prefeitura.nome }}/{{ caso.prefeitura.uf }}{% if caso.prefeitura.cnpj %}, CNPJ {{ caso.prefeitura.cnpj | documento }}{% endif %}<br>Data: {{ criado_em | momento }}</p>
 
 <h2>Resumo</h2>
-<p>{{ caso.regra.titulo }}: a prefeitura tem {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }} com {{ caso.pessoa.nome }} ({{ "CNPJ" if caso.pessoa.tipo == "PJ" else "documento" }} {{ caso.pessoa.documento | documento }}) que {{ "merece" if caso.contratos | length == 1 else "merecem" }} verificação, no valor somado de {{ caso.valor_centavos | reais }}. Este documento reúne dados públicos e aponta indícios. Ele não afirma que houve irregularidade.</p>
+<p>{{ caso.regra.titulo }}: a prefeitura tem {{ caso.contratos | length }} {{ "contrato" if caso.contratos | length == 1 else "contratos" }} com {% for p in caso.fornecedores %}{{ p.nome }} ({{ "CNPJ" if p.tipo == "PJ" else "documento" }} {{ p.documento | documento }}){{ " e " if loop.revindex == 2 else ", " if not loop.last }}{% endfor %} que {{ "merece" if caso.contratos | length == 1 else "merecem" }} verificação, no valor somado de {{ caso.valor_centavos | reais }}. Este documento reúne dados públicos e aponta indícios. Ele não afirma que houve irregularidade.</p>
+
+{% if caso.empresas %}
+<h2>O que foi encontrado</h2>
+<ul>
+{% for item in caso.itens %}<li>{{ item.indicio.resumo }}</li>{% endfor %}
+</ul>
+{% endif %}
 
 <h2>Contratos</h2>
 <table>
-  <thead><tr><th>Contrato</th><th>Objeto</th><th>Início</th><th>Fim</th><th class="numero">Valor</th></tr></thead>
+  <thead><tr><th>Contrato</th>{% if caso.fornecedores | length > 1 %}<th>Fornecedor</th>{% endif %}<th>Objeto</th><th>Início</th><th>Fim</th><th class="numero">Valor</th></tr></thead>
   <tbody>
   {% for c in caso.contratos %}
-  <tr><td class="data"><a href="{{ c.registro.url_fonte }}">{{ c.numero }}</a></td><td>{{ c.objeto or "não informado" }}</td><td class="data">{{ c.inicio | dia }}</td><td class="data">{{ c.fim | dia }}</td><td class="numero">{{ c.valor_centavos | reais }}</td></tr>
+  <tr><td class="data"><a href="{{ c.registro.url_fonte }}">{{ c.numero }}</a></td>{% if caso.fornecedores | length > 1 %}<td>{{ c.fornecedor.nome }}</td>{% endif %}<td>{{ c.objeto or "não informado" }}</td><td class="data">{{ c.inicio | dia }}</td><td class="data">{{ c.fim | dia }}</td><td class="numero">{{ c.valor_centavos | reais }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -56,12 +63,23 @@
 </table>
 {% endif %}
 
+{% if caso.empresas %}
+<h2>Cadastro na Receita Federal</h2>
+<p>Dados públicos de cada empresa, da base de {{ caso.empresas[0].referencia[5:] }}/{{ caso.empresas[0].referencia[:4] }}. A página de cada CNPJ pede para confirmar que não se é um robô.</p>
+{% for e in caso.empresas %}
+<h3><a href="{{ e.registro.url_fonte }}">{{ e.pessoa.nome }}</a></h3>
+<table class="registro"><tbody>
+{% for nome, valor in e.registro.dados_json | campos %}<tr><td>{{ nome }}</td><td>{{ valor }}</td></tr>{% endfor %}
+</tbody></table>
+{% endfor %}
+{% endif %}
+
 <h2>Fundamento</h2>
 <p>{{ caso.regra.fundamento }}.</p>
 
 <h2>O que ainda precisa ser verificado</h2>
 <p>{{ caso.regra.ressalva }}</p>
-{% if sem_inicio %}<p>Sem data de início no portal: {{ sem_inicio | map(attribute='numero') | join(', ') }}. O período foi estimado pelo ano do número do contrato.</p>{% endif %}
+{% if sem_inicio and caso.sancoes %}<p>Sem data de início no portal: {{ sem_inicio | map(attribute='numero') | join(', ') }}. O período foi estimado pelo ano do número do contrato.</p>{% endif %}
 
 <p>Este documento aponta indícios a verificar, não acusa nem conclui que houve irregularidade. Foi montado com um programa independente, sem vínculo com órgãos públicos, a partir de dados que podem ter erros ou atrasos na origem.</p>
 
@@ -69,7 +87,7 @@
 <p>Peço que o tribunal verifique se as contratações acima respeitaram a legislação e adote as providências que considerar cabíveis.</p>
 
 <h2>Origem dos dados</h2>
-<p>Os dados vieram das páginas públicas indicadas em cada link. O código SHA-256 identifica o arquivo original guardado, para comprovar que ele não mudou desde a coleta.</p>
+<p>Os dados vieram das páginas públicas indicadas em cada link. O código SHA-256 identifica o arquivo guardado, para comprovar que ele não mudou desde a coleta.{% if caso.empresas %} Da base da Receita, que é nacional, foi guardado só o cadastro dos fornecedores consultados.{% endif %}</p>
 <table>
   <thead><tr><th>Página pública de origem</th><th>Coleta</th><th>SHA-256 do arquivo</th></tr></thead>
   <tbody>
@@ -79,7 +97,7 @@
   </tbody>
 </table>
 
-{% for registro, arquivo in caso.fontes %}
+{% for registro, arquivo in caso.anexos %}
 {% set foto = fotos.get(registro.url_fonte) %}
 <section class="anexo">
   <h2>Anexo {{ loop.index }}</h2>

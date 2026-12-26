@@ -10,6 +10,8 @@ RAIZ = Path(os.environ.get("FISCALIZA_RAIZ", Path(__file__).parents[1]))
 DADOS = RAIZ / "dados"
 BANCO = DADOS / "fiscaliza.db"
 RECEITA = DADOS / "receita-federal"
+# Avisa as prefeituras de que há uma base nova, para as regras que a usam rodarem de novo.
+BASE_DA_RECEITA = "base-receita-cnpj"
 
 MES = r"^20\d\d-(0[1-9]|1[0-2])$"
 

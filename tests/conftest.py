@@ -4,6 +4,7 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from fiscaliza import banco as bd
@@ -11,12 +12,15 @@ from fiscaliza import cadastro, carga, cruzar
 from fiscaliza import normalizar as n
 from fiscaliza.coletores import abaco, cgu
 from fiscaliza.coletores.registro import Registro
+from fiscaliza.receita.carga import PONTEIRO, _criar_tabelas
 
 PREFEITURA = cadastro.Prefeitura(
     "0000000", "São Teste", "RS", "00000000000000", "abaco", "https://exemplo.invalid/t/", {"contratos": "c"}
 )
 CNPJ = "12345678000195"
-REGRA = next(r for r in cruzar.carregar() if r.codigo == "empresa-punida-contratada")
+REGRAS = {r.codigo: r for r in cruzar.carregar()}
+REGRA = REGRAS["empresa-punida-contratada"]
+LIGADOS = REGRAS["fornecedores-ligados"]
 
 
 def sancao(codigo="1", **outros):
@@ -37,17 +41,35 @@ def sancao(codigo="1", **outros):
     return linha | outros
 
 
-def contrato(chave="1", inicio="2026-03-01", documento=CNPJ, numero="0001/2026"):
+def contrato(
+    chave="1",
+    inicio="2026-03-01",
+    documento=CNPJ,
+    numero="0001/2026",
+    nome="PADARIA SAO JOSE LTDA",
+    valor=1000,
+):
     tipo, doc = n.documento(documento)
     return Registro(
         linha=int(chave),
         original={"chave": chave, "inicio": inicio, "documento": doc},
         dados={
-            "chave_fonte": chave, "numero": numero, "inicio": inicio, "fim": None, "valor_centavos": 1000,
-            "fornecedor": {"tipo": tipo, "documento": doc, "nome": "PADARIA SAO JOSE LTDA"},
+            "chave_fonte": chave, "numero": numero, "inicio": inicio, "fim": None, "valor_centavos": valor,
+            "fornecedor": {"tipo": tipo, "documento": doc, "nome": nome},
         },
         url_fonte=f"https://exemplo.invalid/contrato/{chave}",
     )  # fmt: skip
+
+
+def estabelecimento(cnpj, **outros):
+    """Uma linha da base da Receita. Sem dizer nada, os contatos são só desta empresa."""
+    numero = str(int(cnpj[:8]))
+    return {
+        "cnpj_basico": cnpj[:8], "cnpj_ordem": cnpj[8:12], "cnpj_dv": cnpj[12:], "situacao": "02",
+        "tipo_logradouro": "RUA", "logradouro": "DAS ACÁCIAS", "numero": numero, "cep": "92010000",
+        "ddd1": "51", "telefone1": numero[-8:].rjust(8, "3"), "email": f"contato{numero}@exemplo.invalid",
+        "data_inicio": "2019-05-20", "cnae_principal": "4721102",
+    } | outros  # fmt: skip
 
 
 class Ambiente:
@@ -75,11 +97,43 @@ class Ambiente:
         coleta_id = carga.baixar_sancoes(self.motor, "CEIS", data, self.pasta)
         return carga.gravar_sancoes(self.motor, coleta_id, self.pasta)
 
-    def cruzar(self, *contratos):
+    def carregar_receita(self, *estabelecimentos, mes="2026-12"):
+        pasta = self.pasta / "receita-federal"
+        pasta.mkdir(exist_ok=True)
+        base = pasta / f"cnpj-{mes}-1.duckdb"
+        base.unlink(missing_ok=True)
+        with duckdb.connect(str(base)) as con:
+            _criar_tabelas(con)
+            con.execute("CREATE TABLE carga AS SELECT ? AS referencia", [mes])
+            con.execute("INSERT INTO cnaes VALUES ('4721102', 'Padaria')")
+            for linha in estabelecimentos:
+                valores = ", ".join("?" * len(linha))
+                con.execute(
+                    f"INSERT INTO estabelecimentos ({', '.join(linha)}) VALUES ({valores})",
+                    list(linha.values()),
+                )
+                con.execute("INSERT INTO empresas (cnpj_basico, razao_social) VALUES (?, ?)",
+                            [linha["cnpj_basico"], f"EMPRESA {linha['cnpj_basico']}"])  # fmt: skip
+        (pasta / PONTEIRO).write_text(base.name)
+
+    def consultar_receita(self):
+        coleta_id = carga.baixar_cadastros(self.motor, PREFEITURA.ibge, self.pasta)
+        return coleta_id and carga.gravar_cadastros(self.motor, coleta_id, self.pasta)
+
+    def coletar_contratos(self, *contratos):
         self.contratos = list(contratos)
         coleta_id = carga.baixar_conjunto(self.motor, PREFEITURA, "contratos", "2026", self.pasta)
         carga.gravar_conjunto(self.motor, PREFEITURA, coleta_id, self.pasta)
+
+    def cruzar(self, *contratos):
+        self.coletar_contratos(*contratos)
         return cruzar.cruzar(self.motor, REGRA)
+
+    def ligar(self, *contratos):
+        """Coleta os contratos, procura os fornecedores na Receita e executa a regra."""
+        self.coletar_contratos(*contratos)
+        self.consultar_receita()
+        return cruzar.cruzar(self.motor, LIGADOS)
 
     def confiancas(self):
         return [x[0] for x in self.sql.execute("SELECT confianca FROM indicio ORDER BY chave")]

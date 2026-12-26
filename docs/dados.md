@@ -19,6 +19,8 @@ dados/
 ├── receita-federal/
 │   ├── atual.txt                             nome do arquivo em uso
 │   ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
+│   ├── fornecedores/                         cadastro dos fornecedores consultados, para comprovar a origem
+│   │   └── <código do IBGE>-<ano-mês>-coleta<n>.json
 │   └── zips/<ano-mês>/                       só durante a carga; .part é um download pela metade
 └── dossies/<código do IBGE>/
     └── dossie-<n>.pdf
@@ -27,9 +29,9 @@ dados/
 - O número em `coleta<n>` é o `id` da tabela `coleta`.
 - Cada origem tem a própria pasta. Quem vem de uma versão anterior não precisa mover nada: o Airflow reorganiza as pastas
   antigas quando liga.
-- **Não apague `prefeituras/`, `ceis/` nem `cnep/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
+- **Não apague `prefeituras/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
   guardado. Eles podem trazer CPF inteiro.
-- Pode apagar `receita-federal/` a qualquer momento. A próxima carga refaz.
+- Pode apagar o resto de `receita-federal/` a qualquer momento. A próxima carga refaz.
 - O histórico do Airflow não fica aqui, e sim em volumes do Docker.
 
 ## Banco principal: `fiscaliza.db`
@@ -107,6 +109,10 @@ erDiagram
 As tabelas são as mesmas para qualquer provedor. Quando um contrato muda, `registro_id` passa a apontar para o conteúdo
 novo, e `contrato_versao` guarda todos.
 
+`empresa` e `contato` trazem o cadastro dos fornecedores na Receita, copiado da base nacional a cada mês novo.
+`contato.busca` é o valor num formato que permite comparar, e `contato.empresas` conta quantas empresas ativas no país usam
+o mesmo. Uma `empresa` sem `situacao` é um CNPJ que não está na base.
+
 <!-- diagrama dados -->
 
 ```mermaid
@@ -174,6 +180,21 @@ erDiagram
         integer liquido_centavos
         integer registro_id FK
     }
+    empresa {
+        integer pessoa_id PK, FK
+        text abertura
+        text situacao
+        text cnae
+        text referencia
+        integer registro_id FK
+    }
+    contato {
+        integer empresa_id PK, FK
+        text tipo PK
+        text busca PK
+        text texto
+        integer empresas
+    }
     pessoa ||--o{ sancao : "pessoa_id"
     coleta ||--o{ sancao : "ultima_coleta_id"
     registro_bruto ||--o{ sancao : "registro_id"
@@ -190,13 +211,18 @@ erDiagram
     fonte ||--o{ servidor_mes : "fonte_id"
     pessoa |o--o{ servidor_mes : "pessoa_id"
     registro_bruto ||--o{ servidor_mes : "registro_id"
+    pessoa ||--o| empresa : "pessoa_id"
+    registro_bruto ||--o{ empresa : "registro_id"
+    empresa ||--o{ contato : "empresa_id"
 ```
 
 <!-- fim -->
 
 ### Regras, indícios e dossiês
 
-Uma regra gera indícios, e cada indício aponta os registros que o sustentam em `evidencia`. Vale a revisão mais recente.
+Uma regra gera indícios, e cada indício aponta os registros que o sustentam em `evidencia`. A nota de confiança fica em
+`confianca`, e a conta dela, em `confianca_json`. A de relevância é do caso e é calculada na hora de mostrar, porque
+depende das outras regras e do que você descartou. Vale a revisão mais recente.
 O dossiê leva só os aprovados.
 
 <!-- diagrama indicios -->
@@ -210,6 +236,7 @@ erDiagram
         text titulo
         text fundamento
         text ressalva
+        integer gravidade
         text sql_sha256
         integer ativa
     }
@@ -229,7 +256,8 @@ erDiagram
         integer pessoa_id FK
         text resumo
         integer valor_centavos
-        text confianca
+        integer confianca
+        text confianca_json
         integer primeira_execucao_id FK
         integer ultima_execucao_id FK
     }
@@ -334,14 +362,6 @@ erDiagram
         integer valor_centavos
         integer registro_id FK
     }
-    empresa {
-        integer pessoa_id PK, FK
-        text abertura
-        text situacao
-        text cnae
-        text endereco_busca
-        text referencia
-    }
     socio {
         integer empresa_id PK, FK
         integer pessoa_id PK, FK
@@ -376,7 +396,6 @@ erDiagram
     pessoa |o--o{ despesa : "credor_id"
     contrato |o--o{ despesa : "contrato_id"
     registro_bruto ||--o{ despesa : "registro_id"
-    pessoa ||--o| empresa : "pessoa_id"
     empresa ||--o{ socio : "empresa_id"
     pessoa ||--o{ socio : "pessoa_id"
     pessoa ||--o{ identificacao : "de_pessoa_id"

@@ -84,3 +84,25 @@ def test_pronto_so_com_o_banco_na_versao_atual(tmp_path):
     with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
         command.downgrade(bd.configuracao(conexao), "0003")
     assert not bd.pronto(motor)
+
+
+def test_confianca_antiga_vira_nota_e_a_revisao_continua(tmp_path):
+    bd.abrir(tmp_path / "t.db")
+    with bd.criar_motor(tmp_path / "t.db", chaves_estrangeiras=False).begin() as conexao:
+        command.downgrade(bd.configuracao(conexao), "0005")
+        for comando in (
+            "INSERT INTO prefeitura (ibge, nome, uf) VALUES ('0000000', 'São Teste', 'RS')",
+            "INSERT INTO regra (codigo, versao, titulo, ressalva, sql_sha256) VALUES ('r', 1, 't', 'r', 'x')",
+            "INSERT INTO execucao (regra_id, inicio, fim) VALUES (1, 'd', 'd')",
+            "INSERT INTO indicio (regra_id, chave, prefeitura_ibge, resumo, confianca, primeira_execucao_id,"
+            " ultima_execucao_id) VALUES (1, 'a', '0000000', 'x', 'alta', 1, 1),"
+            " (1, 'b', '0000000', 'x', 'baixa', 1, 1)",
+            "INSERT INTO revisao (indicio_id, data, decisao, motivo) VALUES (1, 'd', 'aprovado', 'm')",
+        ):
+            conexao.execute(text(comando))
+    consulta = text(
+        "SELECT i.confianca, i.confianca_json ->> '$[0][0]', r.decisao FROM indicio i"
+        " LEFT JOIN revisao r ON r.indicio_id = i.id ORDER BY i.id"
+    )
+    with bd.abrir(tmp_path / "t.db").connect() as conexao:
+        assert conexao.execute(consulta).all() == [(90, 90, "aprovado"), (30, 30, None)]

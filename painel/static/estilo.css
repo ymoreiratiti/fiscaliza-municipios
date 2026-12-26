@@ -47,3 +47,7 @@ summary { cursor: pointer; }
 .envio { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem 1rem; }
 .envio .largo { grid-column: 1 / -1; }
 .envio button { justify-self: start; }
+.notas { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem 2rem; }
+.conta { list-style: none; margin: .35rem 0; padding: 0; }
+.conta li { display: grid; grid-template-columns: 2.5rem 1fr; gap: .75rem; }
+.conta li { overflow-wrap: anywhere; }

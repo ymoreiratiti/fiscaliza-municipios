@@ -35,7 +35,9 @@ def test_prefeitura_coleta_antes_de_cruzar(dags):
         "punidos.gravar": {"listar_regras"},
         "contratos.escolher_periodo": {"contratos.baixar"},
         "contratos.baixar": {"contratos.gravar"},
-        "contratos.gravar": {"listar_regras"},
+        "contratos.gravar": {"cadastros.baixar", "listar_regras"},
+        "cadastros.baixar": {"cadastros.gravar"},
+        "cadastros.gravar": {"listar_regras"},
         "folha.escolher_periodo": {"folha.baixar"},
         "folha.baixar": {"folha.gravar"},
         "folha.gravar": {"resumir"},
@@ -53,3 +55,10 @@ def test_receita_so_troca_a_base_no_fim(dags):
         "gerar_base": {"trocar_base"},
         "trocar_base": set(),
     }
+
+
+def test_base_nova_da_receita_dispara_as_prefeituras(dags):
+    (saida,) = dags["receita"].get_task("trocar_base").outlets
+    agenda = dags["prefeitura_4304606"].timetable
+    assert [a.name for a in agenda.asset_condition.objects] == [saida.name]
+    assert agenda.timetable.expression == "0 4 * * 1"

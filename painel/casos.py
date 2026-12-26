@@ -1,6 +1,7 @@
 """Casos: os indícios atuais agrupados por regra, prefeitura e pessoa, com as fontes de cada um."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -10,6 +11,7 @@ from fiscaliza.modelos import (
     ArquivoOrigem,
     Contrato,
     Dossie,
+    Empresa,
     Evidencia,
     Execucao,
     Indicio,
@@ -20,6 +22,7 @@ from fiscaliza.modelos import (
     Revisao,
     Sancao,
 )
+from fiscaliza.notas import Nota, relevancia
 
 
 @dataclass
@@ -28,11 +31,16 @@ class ItemDoCaso:
     revisao: Revisao | None
     contratos: list[Contrato]
     sancoes: list[Sancao]
+    empresas: list[Empresa]
     fontes: list[tuple[RegistroBruto, ArquivoOrigem]]
 
     @property
     def situacao(self) -> str:
         return self.revisao.decisao if self.revisao else "pendente"
+
+    @property
+    def confianca(self) -> Nota:
+        return Nota(tuple((pontos, motivo) for pontos, motivo in self.indicio.confianca_json))
 
 
 @dataclass
@@ -42,6 +50,46 @@ class Caso:
     pessoa: Pessoa
     itens: list[ItemDoCaso] = field(default_factory=list)
     dossies: list[Dossie] = field(default_factory=list)
+    outras_regras: int = 0
+    """Regras diferentes desta que também apontam algum fornecedor do caso."""
+
+    @property
+    def fornecedores(self) -> list[Pessoa]:
+        """A pessoa do caso e, quando a regra compara fornecedores, os outros. Filiais não se repetem."""
+        pessoas = {_empresa(self.pessoa): self.pessoa}
+        for contrato in self.contratos:
+            if contrato.fornecedor:
+                pessoas.setdefault(_empresa(contrato.fornecedor), contrato.fornecedor)
+        return list(pessoas.values())
+
+    @property
+    def nome(self) -> str:
+        *antes, ultimo = [pessoa.nome for pessoa in self.fornecedores]
+        return f"{', '.join(antes)} e {ultimo}" if antes else ultimo
+
+    @property
+    def descartado(self) -> bool:
+        return self.contar("descartado") == len(self.itens)
+
+    @property
+    def _validos(self) -> list[ItemDoCaso]:
+        """O que você descartou não conta nas notas, a não ser que tenha descartado tudo."""
+        return [item for item in self.itens if item.situacao != "descartado"] or self.itens
+
+    @property
+    def confianca(self) -> Nota:
+        """A do indício mais forte."""
+        return max((item.confianca for item in self._validos), key=lambda nota: nota.valor)
+
+    @property
+    def relevancia(self) -> Nota:
+        contratos = {c.id: c.valor_centavos or 0 for item in self._validos for c in item.contratos}
+        return relevancia(sum(contratos.values()), self.regra.gravidade, self.outras_regras)
+
+    @property
+    def ordem(self) -> tuple:
+        """Primeiro os casos altos nas duas notas. Os descartados vão para o fim."""
+        return self.descartado, -self.confianca.valor * self.relevancia.valor, -self.valor_centavos, self.nome
 
     @property
     def contratos(self) -> list[Contrato]:
@@ -54,10 +102,20 @@ class Caso:
         return list({s.id: s for item in self.itens for s in item.sancoes}.values())
 
     @property
+    def empresas(self) -> list[Empresa]:
+        return list({e.pessoa_id: e for item in self.itens for e in item.empresas}.values())
+
+    @property
     def fontes(self) -> list[tuple[RegistroBruto, ArquivoOrigem]]:
         return list(
             {registro.id: (registro, arquivo) for i in self.itens for registro, arquivo in i.fontes}.values()
         )
+
+    @property
+    def anexos(self) -> list[tuple[RegistroBruto, ArquivoOrigem]]:
+        """O cadastro da Receita já aparece inteiro no corpo do dossiê."""
+        no_corpo = {empresa.registro_id for empresa in self.empresas}
+        return [(registro, arquivo) for registro, arquivo in self.fontes if registro.id not in no_corpo]
 
     @property
     def valor_centavos(self) -> int:
@@ -68,12 +126,15 @@ class Caso:
 
     def so_aprovados(self) -> "Caso":
         itens = [item for item in self.itens if item.situacao == "aprovado"]
-        return Caso(self.regra, self.prefeitura, self.pessoa, itens, self.dossies)
+        return Caso(self.regra, self.prefeitura, self.pessoa, itens, self.dossies, self.outras_regras)
 
 
-def listar(
-    sessao: Session, regra_codigo: str | None = None, ibge: str | None = None, pessoa_id: int | None = None
-) -> list[Caso]:
+def _empresa(pessoa: Pessoa) -> str | int:
+    """Matriz e filiais são a mesma empresa: têm a mesma raiz de CNPJ."""
+    return pessoa.documento[:8] if pessoa.tipo == "PJ" and pessoa.documento else pessoa.id
+
+
+def listar(sessao: Session) -> list[Caso]:
     """Casos da última execução de cada regra ativa. Um indício que deixou de aparecer não entra."""
     ultimas = select(func.max(Execucao.id)).where(Execucao.fim.is_not(None)).group_by(Execucao.regra_id)
     consulta = (
@@ -84,13 +145,6 @@ def listar(
         .where(Regra.ativa == 1, Indicio.ultima_execucao_id.in_(ultimas))
         .order_by(Indicio.chave)
     )
-    for coluna, valor in (
-        (Regra.codigo, regra_codigo),
-        (Prefeitura.ibge, ibge),
-        (Pessoa.id, pessoa_id),
-    ):
-        if valor is not None:
-            consulta = consulta.where(coluna == valor)
     linhas = sessao.execute(consulta).all()
     itens = _itens(sessao, [linha.Indicio for linha in linhas])
     casos: dict[tuple, Caso] = {}
@@ -100,12 +154,28 @@ def listar(
     for dossie in sessao.scalars(select(Dossie).options(joinedload(Dossie.envio)).order_by(Dossie.id.desc())):
         if caso := casos.get((dossie.regra_codigo, dossie.prefeitura_ibge, dossie.pessoa_id)):
             caso.dossies.append(dossie)
-    return sorted(casos.values(), key=lambda caso: -caso.valor_centavos)
+    _contar_outras_regras(casos.values())
+    return sorted(casos.values(), key=lambda caso: caso.ordem)
+
+
+def _contar_outras_regras(casos: Iterable[Caso]) -> None:
+    regras = defaultdict(set)
+    chaves = {id(caso): [(caso.prefeitura.ibge, _empresa(p)) for p in caso.fornecedores] for caso in casos}
+    for caso in casos:
+        if not caso.descartado:
+            for chave in chaves[id(caso)]:
+                regras[chave].add(caso.regra.codigo)
+    for caso in casos:
+        apontam = set().union(*(regras[chave] for chave in chaves[id(caso)]))
+        caso.outras_regras = len(apontam - {caso.regra.codigo})
 
 
 def obter(sessao: Session, regra_codigo: str, ibge: str, pessoa_id: int) -> Caso | None:
-    casos = listar(sessao, regra_codigo, ibge, pessoa_id)
-    return casos[0] if casos else None
+    # Lê todos porque a relevância depende do que as outras regras apontam.
+    procurado = (regra_codigo, ibge, pessoa_id)
+    return next(
+        (c for c in listar(sessao) if (c.regra.codigo, c.prefeitura.ibge, c.pessoa.id) == procurado), None
+    )
 
 
 def _itens(sessao: Session, indicios: list[Indicio]) -> dict[int, ItemDoCaso]:
@@ -122,6 +192,7 @@ def _itens(sessao: Session, indicios: list[Indicio]) -> dict[int, ItemDoCaso]:
         select(de, Contrato).join(Contrato, Contrato.registro_id == Evidencia.registro_id)
     )
     sancoes = por_indicio(select(de, Sancao).join(Sancao, Sancao.registro_id == Evidencia.registro_id))
+    empresas = por_indicio(select(de, Empresa).join(Empresa, Empresa.registro_id == Evidencia.registro_id))
     fontes = por_indicio(
         select(de, RegistroBruto, ArquivoOrigem)
         .join(RegistroBruto, RegistroBruto.id == Evidencia.registro_id)
@@ -134,6 +205,6 @@ def _itens(sessao: Session, indicios: list[Indicio]) -> dict[int, ItemDoCaso]:
         for revisao in sessao.scalars(select(Revisao).where(Revisao.indicio_id.in_(ids)).order_by(Revisao.id))
     }
     return {
-        i.id: ItemDoCaso(i, revisoes.get(i.id), contratos[i.id], sancoes[i.id], fontes[i.id])
+        i.id: ItemDoCaso(i, revisoes.get(i.id), contratos[i.id], sancoes[i.id], empresas[i.id], fontes[i.id])
         for i in indicios
     }

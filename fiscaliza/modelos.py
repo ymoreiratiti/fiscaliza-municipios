@@ -175,14 +175,35 @@ class Identificacao(Base):
 
 
 class Empresa(Base):
+    """O que a Receita diz de um fornecedor. `situacao` nula significa que o CNPJ não está na base."""
+
     __tablename__ = "empresa"
 
     pessoa_id: Mapped[int] = _ref("pessoa.id", primary_key=True)
     abertura: Mapped[str | None]
     situacao: Mapped[str | None]
     cnae: Mapped[str | None]
-    endereco_busca: Mapped[str | None]
     referencia: Mapped[str]  # mês da base da Receita
+    registro_id: Mapped[int] = _ref("registro_bruto.id")
+
+    pessoa: Mapped[Pessoa] = relationship()
+    registro: Mapped["RegistroBruto"] = relationship()
+
+
+class Contato(Base):
+    """Endereço, telefone ou e-mail do cadastro da empresa, num formato que permite comparar."""
+
+    __tablename__ = "contato"
+    __table_args__ = (
+        CheckConstraint("tipo IN ('email','telefone','endereco','predio')", name="tipo"),
+        Index("contato_busca", "tipo", "busca"),
+    )
+
+    empresa_id: Mapped[int] = _ref("empresa.pessoa_id", primary_key=True)
+    tipo: Mapped[str] = mapped_column(primary_key=True)  # predio é o endereço sem o complemento
+    busca: Mapped[str] = mapped_column(primary_key=True)
+    texto: Mapped[str]
+    empresas: Mapped[int]  # quantas empresas ativas no país usam o mesmo
 
 
 class Socio(Base):
@@ -367,6 +388,7 @@ class Regra(Base):
     titulo: Mapped[str]
     fundamento: Mapped[str | None]
     ressalva: Mapped[str]
+    gravidade: Mapped[int] = mapped_column(server_default=text("0"))  # pontos na nota de relevância
     sql_sha256: Mapped[str]
     ativa: Mapped[int] = mapped_column(server_default=text("1"))
 
@@ -386,7 +408,8 @@ class Indicio(Base):
     __tablename__ = "indicio"
     __table_args__ = (
         UniqueConstraint("regra_id", "chave"),
-        CheckConstraint("confianca IN ('alta','media','baixa')", name="confianca"),
+        CheckConstraint("confianca BETWEEN 0 AND 100", name="confianca"),
+        CheckConstraint("json_valid(confianca_json)", name="confianca_json"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -396,7 +419,8 @@ class Indicio(Base):
     pessoa_id: Mapped[int | None] = _ref("pessoa.id")
     resumo: Mapped[str]
     valor_centavos: Mapped[int | None]
-    confianca: Mapped[str]
+    confianca: Mapped[int]
+    confianca_json: Mapped[list] = mapped_column(Json)  # pontos e motivo de cada parte da nota
     primeira_execucao_id: Mapped[int] = _ref("execucao.id")
     ultima_execucao_id: Mapped[int] = _ref("execucao.id")
 
