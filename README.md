@@ -46,6 +46,9 @@ python -m fiscaliza coletar canoas --ano 2026
 pytest
 ```
 
+Para deixar rodando num servidor de casa, como uma LXC do Proxmox, veja
+[Instalar numa LXC com Debian 13](implantacao/debian/README.md).
+
 Tudo fica em `dados/`: o banco `fiscaliza.db` e os arquivos originais, em
 `originais/<código do IBGE>/` para cada prefeitura (Canoas é `4304606`) e `originais/nacional/` para as listas
 da CGU. A pasta não vai para o Git, porque

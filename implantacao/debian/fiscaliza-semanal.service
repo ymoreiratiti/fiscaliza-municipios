@@ -1,0 +1,11 @@
+[Unit]
+Description=Coleta e cruzamento semanais do fiscaliza-municipios
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=fiscaliza
+WorkingDirectory=/opt/fiscaliza
+ExecStart=/bin/sh implantacao/debian/semanal.sh
+TimeoutStartSec=2h
