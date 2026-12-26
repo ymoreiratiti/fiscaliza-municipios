@@ -398,6 +398,7 @@ class Execucao(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     regra_id: Mapped[int] = _ref("regra.id")
+    prefeitura_ibge: Mapped[str | None] = _ref("prefeitura.ibge")
     inicio: Mapped[str]
     fim: Mapped[str | None]
     achados: Mapped[int | None]

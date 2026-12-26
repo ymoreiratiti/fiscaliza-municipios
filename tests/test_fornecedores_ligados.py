@@ -133,7 +133,7 @@ def test_sem_a_base_ninguem_e_avaliado(cruzamento):
     cruzamento.coletar_contratos(*contratos(A, B))
     with pytest.raises(carga.SemBaseDaReceita):
         cruzamento.consultar_receita()
-    resultado = cruzar.cruzar(cruzamento.motor, LIGADOS)
+    resultado = cruzar.cruzar(cruzamento.motor, LIGADOS, "0000000")
     assert (resultado.achados, resultado.nao_avaliados) == (0, 2)
 
 
@@ -150,7 +150,7 @@ def test_consulta_so_o_que_falta_e_refaz_quando_a_base_muda(cruzamento):
     )
     r = cruzamento.consultar_receita()
     assert (r.total, r.novos) == (3, 0)
-    cruzar.cruzar(cruzamento.motor, LIGADOS)
+    cruzar.cruzar(cruzamento.motor, LIGADOS, "0000000")
     assert list(notas(cruzamento)) == ["22222222|33333333"], "a empresa A trocou de e-mail"
 
 
@@ -161,7 +161,7 @@ def test_repetir_a_gravacao_nao_duplica(cruzamento):
     contar = "SELECT (SELECT count(*) FROM empresa), (SELECT count(*) FROM contato)"
     carga.gravar_cadastros(cruzamento.motor, coleta_id, cruzamento.pasta)
     antes = cruzamento.sql.execute(contar).fetchone()
-    assert cruzar.cruzar(cruzamento.motor, LIGADOS).novos == 1
+    assert cruzar.cruzar(cruzamento.motor, LIGADOS, "0000000").novos == 1
     assert antes[0] == 2
 
 

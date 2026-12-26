@@ -1,10 +1,14 @@
-import pytest
-from conftest import REGRA, REGRAS, contrato, sancao
+from dataclasses import replace
 
-from fiscaliza import cruzar
+import pytest
+from conftest import PREFEITURA, REGRA, REGRAS, contrato, sancao
+from sqlalchemy.orm import Session
+
+from fiscaliza import carga, cruzar
 from fiscaliza.coletores import cgu
 from fiscaliza.coletores.registro import LayoutInesperado
 from fiscaliza.notas import GRAVIDADE_MAXIMA
+from painel import casos
 
 RESTRITA = {
     "CATEGORIA DA SANÇÃO": "Impedimento/proibição de contratar com prazo determinado",
@@ -93,7 +97,7 @@ def test_mudar_a_regra_cria_outra_versao(cruzamento):
     cruzamento.coletar_sancoes(sancao())
     cruzamento.cruzar(contrato())
     mudada = cruzar.ArquivoDeRegra(**{**REGRA.__dict__, "sql": REGRA.sql + "\n-- mudou\n"})
-    cruzar.cruzar(cruzamento.motor, mudada)
+    cruzar.cruzar(cruzamento.motor, mudada, "0000000")
     assert cruzamento.sql.execute("SELECT versao, ativa FROM regra").fetchall() == [(1, 0), (2, 1)]
 
 
@@ -106,7 +110,7 @@ def test_ajustar_pesos_refaz_as_notas_e_mantem_a_revisao(cruzamento):
     ajustada = cruzar.ArquivoDeRegra(
         **{**REGRA.__dict__, "sql": sql, "gravidade": 20, "pesos": REGRA.pesos | {"cnpj_igual": 50}}
     )
-    assert cruzar.cruzar(cruzamento.motor, ajustada).novos == 0
+    assert cruzar.cruzar(cruzamento.motor, ajustada, "0000000").novos == 0
     assert cruzamento.confiancas() == [85]
     assert cruzamento.sql.execute("SELECT versao, ativa, gravidade FROM regra").fetchall() == [(1, 1, 20)]
 
@@ -129,18 +133,38 @@ def test_regra_sem_gravidade_ou_peso_e_recusada(tmp_path):
             cruzar.carregar(tmp_path)
 
 
-def test_nao_cruza_sem_todas_as_fontes(cruzamento):
-    with pytest.raises(RuntimeError, match="Falta coletar: CEIS, CNEP, contratos"):
-        cruzar.conferir_dados(cruzamento.motor, "0000000")
+def test_regra_espera_os_dados_da_propria_cidade(cruzamento):
+    def faltam(ibge, regra=REGRA):
+        return cruzar.dados_que_faltam(cruzamento.motor, regra, ibge)
 
-
-def test_contratos_de_uma_cidade_nao_liberam_o_cruzamento_de_outra(cruzamento):
+    assert faltam("0000000") == ["CEIS", "CNEP", "contratos"]
     cruzamento.coletar_sancoes(sancao())
     cruzamento.cruzar(contrato())
-    with pytest.raises(RuntimeError, match="Falta coletar: CNEP$"):
-        cruzar.conferir_dados(cruzamento.motor, "0000000")
-    with pytest.raises(RuntimeError, match="Falta coletar: CNEP, contratos$"):
-        cruzar.conferir_dados(cruzamento.motor, "1111111")
+    assert faltam("0000000") == ["CNEP"]
+    assert faltam("1111111") == ["CNEP", "contratos"]
+
+
+def test_regra_pode_dizer_de_que_dados_precisa(cruzamento, tmp_path, monkeypatch):
+    texto = "-- titulo: t\n-- fundamento: f\n-- ressalva: r\n-- gravidade: 1\n-- peso a: 1\n"
+    (tmp_path / "nova.sql").write_text(texto + "-- precisa: contratos, receita\n")
+    (regra,) = cruzar.carregar(tmp_path)
+    monkeypatch.setattr(cruzar, "RECEITA", tmp_path)
+    assert cruzar.dados_que_faltam(cruzamento.motor, regra, "0000000") == ["contratos", "receita"]
+    (tmp_path / "cnpj-2026-12-1.duckdb").touch()
+    (tmp_path / "atual.txt").write_text("cnpj-2026-12-1.duckdb")
+    assert cruzar.dados_que_faltam(cruzamento.motor, regra, "0000000") == ["contratos"]
+
+
+def test_executar_uma_cidade_nao_mexe_nos_casos_de_outra(cruzamento):
+    cruzamento.coletar_sancoes(sancao())
+    cruzamento.cruzar(contrato())
+    outra = replace(PREFEITURA, ibge="1111111", nome="Outra")
+    coleta_id = carga.baixar_conjunto(cruzamento.motor, outra, "contratos", "2026", cruzamento.pasta)
+    carga.gravar_conjunto(cruzamento.motor, outra, coleta_id, cruzamento.pasta)
+    r = cruzar.cruzar(cruzamento.motor, REGRA, outra.ibge)
+    assert (r.achados, r.novos) == (1, 1)
+    with Session(cruzamento.motor) as sessao:
+        assert {caso.prefeitura.ibge for caso in casos.listar(sessao)} == {"0000000", "1111111"}
 
 
 def test_relato_da_regra_traz_o_link_de_cada_fonte(cruzamento):

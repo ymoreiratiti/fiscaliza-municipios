@@ -24,6 +24,12 @@ from fiscaliza.modelos import (
 )
 from fiscaliza.notas import Nota, relevancia
 
+ULTIMAS = (
+    select(func.max(Execucao.id))
+    .where(Execucao.fim.is_not(None))
+    .group_by(Execucao.regra_id, Execucao.prefeitura_ibge)
+)
+
 
 @dataclass
 class ItemDoCaso:
@@ -135,14 +141,16 @@ def _empresa(pessoa: Pessoa) -> str | int:
 
 
 def listar(sessao: Session) -> list[Caso]:
-    """Casos da última execução de cada regra ativa. Um indício que deixou de aparecer não entra."""
-    ultimas = select(func.max(Execucao.id)).where(Execucao.fim.is_not(None)).group_by(Execucao.regra_id)
+    """Casos da última execução de cada regra ativa em cada prefeitura.
+
+    Um indício que deixou de aparecer não entra.
+    """
     consulta = (
         select(Indicio, Regra, Prefeitura, Pessoa)
         .join(Regra, Regra.id == Indicio.regra_id)
         .join(Prefeitura, Prefeitura.ibge == Indicio.prefeitura_ibge)
         .join(Pessoa, Pessoa.id == Indicio.pessoa_id)
-        .where(Regra.ativa == 1, Indicio.ultima_execucao_id.in_(ultimas))
+        .where(Regra.ativa == 1, Indicio.ultima_execucao_id.in_(ULTIMAS))
         .order_by(Indicio.chave)
     )
     linhas = sessao.execute(consulta).all()

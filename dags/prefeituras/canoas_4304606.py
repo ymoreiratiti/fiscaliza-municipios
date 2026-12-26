@@ -2,7 +2,7 @@
 
 from fiscaliza.prefeituras import prefeitura_abaco
 
-dag = prefeitura_abaco(
+carga, inconsistencias = prefeitura_abaco(
     ibge="4304606",
     nome="Canoas",
     uf="RS",

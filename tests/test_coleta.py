@@ -221,7 +221,8 @@ def test_indicio_so_e_publicavel_aprovado_e_com_fonte(ambiente):
     banco.executescript("""
         INSERT INTO regra (id, codigo, versao, titulo, ressalva, sql_sha256)
             VALUES (1, 'teste', 1, 't', 'r', 'x');
-        INSERT INTO execucao (id, regra_id, inicio, fim) VALUES (1, 1, 'a', 'b');
+        INSERT INTO execucao (id, regra_id, prefeitura_ibge, inicio, fim)
+          VALUES (1, 1, '0000000', 'a', 'b'), (2, 1, NULL, 'a', 'b');
         INSERT INTO indicio VALUES (1, 1, 'k', '0000000', NULL, 'resumo', NULL, 95, '[]', 1, 1);
         INSERT INTO revisao VALUES (1, 1, 'd', 'aprovado', 'm');
     """)

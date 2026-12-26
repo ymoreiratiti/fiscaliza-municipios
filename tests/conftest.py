@@ -127,13 +127,13 @@ class Ambiente:
 
     def cruzar(self, *contratos):
         self.coletar_contratos(*contratos)
-        return cruzar.cruzar(self.motor, REGRA)
+        return cruzar.cruzar(self.motor, REGRA, PREFEITURA.ibge)
 
     def ligar(self, *contratos):
         """Coleta os contratos, procura os fornecedores na Receita e executa a regra."""
         self.coletar_contratos(*contratos)
         self.consultar_receita()
-        return cruzar.cruzar(self.motor, LIGADOS)
+        return cruzar.cruzar(self.motor, LIGADOS, PREFEITURA.ibge)
 
     def confiancas(self):
         return [x[0] for x in self.sql.execute("SELECT confianca FROM indicio ORDER BY chave")]

@@ -1,14 +1,14 @@
-"""O que há no banco, em poucas linhas."""
+"""O que há no banco de uma prefeitura, em poucas linhas."""
 
 from collections.abc import Iterator
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from fiscaliza.modelos import Coleta, Contrato, Pessoa, Prefeitura, ServidorMes
+from fiscaliza.modelos import Contrato, Pessoa, Prefeitura, ServidorMes
 
 
-def resumir(banco: Engine) -> Iterator[str]:
+def resumir(banco: Engine, ibge: str) -> Iterator[str]:
     contratos = (
         select(
             Prefeitura.nome,
@@ -20,17 +20,17 @@ def resumir(banco: Engine) -> Iterator[str]:
         .select_from(Contrato)
         .join(Prefeitura, Prefeitura.ibge == Contrato.prefeitura_ibge)
         .outerjoin(Contrato.fornecedor)
+        .where(Contrato.prefeitura_ibge == ibge)
         .group_by(Prefeitura.ibge)
     )
     servidores = (
         select(Prefeitura.nome, ServidorMes.mes, func.count().label("total"))
         .join(Prefeitura, Prefeitura.ibge == ServidorMes.prefeitura_ibge)
+        .where(ServidorMes.prefeitura_ibge == ibge)
         .group_by(Prefeitura.ibge, ServidorMes.mes)
         .order_by(Prefeitura.nome, ServidorMes.mes)
     )
     with Session(banco) as sessao:
-        if not sessao.scalar(select(Coleta.id).where(Coleta.situacao == "ok").limit(1)):
-            yield "Nenhum dado coletado ainda"
         for linha in sessao.execute(contratos):
             yield (
                 f"{linha.nome}: {linha.total} contratos,"

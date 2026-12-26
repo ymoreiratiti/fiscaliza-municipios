@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pendulum
 import pytest
 
 DAGS = Path(__file__).parents[1] / "dags"
@@ -25,25 +26,52 @@ def ordem(dag) -> dict[str, set[str]]:
     return {tarefa.task_id: tarefa.downstream_task_ids for tarefa in dag.tasks}
 
 
-def test_ha_uma_dag_por_prefeitura_e_as_gerais(dags):
-    assert set(dags) == {"preparar_banco", "prefeitura_4304606", "receita"}
+def test_cada_fonte_e_cada_cidade_tem_as_proprias_dags(dags):
+    cidade = {"prefeitura_4304606", "inconsistencias_4304606"}
+    assert set(dags) == {"preparar_banco", "ceis", "cnep", "receita"} | cidade
 
 
-def test_prefeitura_coleta_antes_de_cruzar(dags):
+def test_carga_da_prefeitura(dags):
     assert ordem(dags["prefeitura_4304606"]) == {
-        "punidos.baixar": {"punidos.gravar"},
-        "punidos.gravar": {"listar_regras"},
         "contratos.escolher_periodo": {"contratos.baixar"},
         "contratos.baixar": {"contratos.gravar"},
-        "contratos.gravar": {"cadastros.baixar", "listar_regras"},
-        "cadastros.baixar": {"cadastros.gravar"},
-        "cadastros.gravar": {"listar_regras"},
+        "contratos.gravar": {"resumir"},
         "folha.escolher_periodo": {"folha.baixar"},
         "folha.baixar": {"folha.gravar"},
         "folha.gravar": {"resumir"},
-        "listar_regras": {"executar_regra"},
-        "executar_regra": {"resumir"},
         "resumir": set(),
+    }
+
+
+@pytest.mark.parametrize("lista", ["ceis", "cnep"])
+def test_carga_da_lista_de_punidos(dags, lista):
+    assert ordem(dags[lista]) == {"baixar": {"gravar"}, "gravar": set()}
+
+
+def test_cada_regra_e_uma_tarefa_que_nao_depende_das_outras(dags):
+    regras = {arquivo.stem: set() for arquivo in (DAGS.parent / "fiscaliza/regras").glob("*.sql")}
+    assert ordem(dags["inconsistencias_4304606"]) == regras | {
+        "cadastros.baixar": {"cadastros.gravar"},
+        # Uma falha na consulta à Receita só segura a regra que usa esses dados.
+        "cadastros.gravar": {"fornecedores-ligados"},
+    }
+
+
+def test_inconsistencias_rodam_quando_chega_dado_novo(dags):
+    contratos, punidos, cnpj = dags["inconsistencias_4304606"].timetable.asset_condition.objects
+    assert (contratos.name, cnpj.name) == ("contratos_4304606", "receita")
+    assert (type(punidos).__name__, [a.name for a in punidos.objects]) == ("AssetAll", ["ceis", "cnep"])
+    avisam = {
+        (dag.dag_id, tarefa.task_id): [saida.name for saida in tarefa.outlets]
+        for dag in dags.values()
+        for tarefa in dag.tasks
+        if tarefa.outlets
+    }
+    assert avisam == {
+        ("prefeitura_4304606", "contratos.gravar"): ["contratos_4304606"],
+        ("ceis", "gravar"): ["ceis"],
+        ("cnep", "gravar"): ["cnep"],
+        ("receita", "trocar_base"): ["receita"],
     }
 
 
@@ -57,8 +85,20 @@ def test_receita_so_troca_a_base_no_fim(dags):
     }
 
 
-def test_base_nova_da_receita_dispara_as_prefeituras(dags):
-    (saida,) = dags["receita"].get_task("trocar_base").outlets
-    agenda = dags["prefeitura_4304606"].timetable
-    assert [a.name for a in agenda.asset_condition.objects] == [saida.name]
-    assert agenda.timetable.expression == "0 4 * * 1"
+def test_maquina_desligada_por_semanas_roda_uma_vez_so_quando_volta(dags, monkeypatch):
+    from airflow.serialization.encoders import coerce_to_core_timetable
+    from airflow.timetables import trigger
+    from airflow.timetables.base import DataInterval, TimeRestriction
+
+    def dia(ano, mes, dia, hora=4):
+        return pendulum.datetime(ano, mes, dia, hora, tz="America/Sao_Paulo")
+
+    def proxima(ultima):
+        intervalo = DataInterval.exact(ultima)
+        return grade.next_dagrun_info(last_automated_data_interval=intervalo, restriction=restricao).run_after
+
+    grade = coerce_to_core_timetable(dags["prefeitura_4304606"].timetable)
+    restricao = TimeRestriction(earliest=None, latest=None, catchup=False)
+    monkeypatch.setattr(trigger, "utcnow", lambda: dia(2027, 1, 27, 9))
+    assert proxima(dia(2026, 12, 28)) == dia(2027, 1, 25)  # só a segunda-feira mais recente
+    assert proxima(dia(2027, 1, 25)) == dia(2027, 2, 1)

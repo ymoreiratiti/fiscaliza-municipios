@@ -84,16 +84,11 @@ def criar(banco: Engine, dados: Path, senhas: Path | None = None) -> Flask:
                     .order_by(func.max(Coleta.fim).desc())
                 ).all(),
                 regras=sessao.execute(
-                    select(Regra, Execucao)
+                    select(Regra, Execucao, Prefeitura)
                     .join(Execucao, Execucao.regra_id == Regra.id)
-                    .where(
-                        Regra.ativa == 1,
-                        Execucao.id.in_(
-                            select(func.max(Execucao.id))
-                            .where(Execucao.fim.is_not(None))
-                            .group_by(Execucao.regra_id)
-                        ),
-                    )
+                    .join(Prefeitura, Prefeitura.ibge == Execucao.prefeitura_ibge)
+                    .where(Regra.ativa == 1, Execucao.id.in_(casos.ULTIMAS))
+                    .order_by(Prefeitura.nome, Regra.titulo)
                 ).all(),
                 contratos=sessao.scalar(select(func.count(Contrato.id))),
             )

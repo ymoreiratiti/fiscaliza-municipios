@@ -33,8 +33,8 @@
 <h2>O que foi verificado</h2>
 <p>{{ contratos }} contratos no banco.</p>
 <ul>
-{% for regra, execucao in regras %}
-  <li>{{ regra.titulo }}: rodou em {{ execucao.fim | momento }}; indícios: {{ execucao.achados }}, sem dados para avaliar: {{ execucao.nao_avaliados }}.</li>
+{% for regra, execucao, prefeitura in regras %}
+  <li>{{ prefeitura.nome }}, {{ regra.titulo }}: rodou em {{ execucao.fim | momento }}; indícios: {{ execucao.achados }}, sem dados para avaliar: {{ execucao.nao_avaliados }}.</li>
 {% endfor %}
 {% for coleta in coletas %}
   <li>{{ coleta.nome or "Fonte nacional" }}, {{ coleta.conjunto }} de {{ coleta.periodo | dia if coleta.periodo | length == 10 else coleta.periodo }}: última coleta em {{ coleta.fim | momento }}.</li>

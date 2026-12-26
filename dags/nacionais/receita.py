@@ -1,22 +1,21 @@
 """Base nacional de CNPJ da Receita Federal, em `dados/receita-federal/`.
 
 Confere toda semana e só baixa quando há um mês novo completo. Cada arquivo é uma tarefa, que retoma o
-download de onde parou. A base em uso só é trocada depois que a nova foi gerada e conferida. A troca
-dispara as DAGs das prefeituras, para procurar os fornecedores na base nova.
+download de onde parou. A base em uso só é trocada depois que a nova foi gerada e conferida.
 """
 
 from datetime import timedelta
 
-from airflow.sdk import DAG, Asset, Param, get_current_context, task
+from airflow.sdk import DAG, Param, get_current_context, task
 
-from fiscaliza.orquestracao import BASE_DA_RECEITA, MES, PADRAO, RECEITA
+from fiscaliza.orquestracao import CNPJ, MES, PADRAO, RECEITA
 
 with DAG(
     "receita",
     dag_display_name="Base de CNPJ da Receita Federal",
     description="Confere toda semana e só baixa quando há um mês novo completo",
     schedule="0 1 * * 0",
-    tags=["nacional"],
+    tags=["carga", "nacional"],
     params={
         "mes": Param(
             None,
@@ -94,7 +93,7 @@ with DAG(
         por_nome = {a["nome"]: Arquivo(**a) for a in arquivos}
         return carga.gerar_base(Config(RECEITA), mes, por_nome).name
 
-    @task(task_display_name="Pôr a base em uso", outlets=[Asset(BASE_DA_RECEITA)])
+    @task(task_display_name="Pôr a base em uso", outlets=[CNPJ])
     def trocar_base(mes: str, nova: str) -> None:
         from fiscaliza.receita import carga
         from fiscaliza.receita.config import Config

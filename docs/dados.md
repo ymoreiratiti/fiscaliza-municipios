@@ -26,13 +26,11 @@ dados/
     └── dossie-<n>.pdf
 ```
 
+- **Não apague** `prefeituras/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`. O dossiê cita o SHA-256 de cada
+  arquivo, que só comprova a origem com o arquivo guardado. Eles podem trazer CPF inteiro.
+- **Pode apagar** o resto de `receita-federal/`. A próxima carga refaz.
 - O número em `coleta<n>` é o `id` da tabela `coleta`.
-- Cada origem tem a própria pasta. Quem vem de uma versão anterior não precisa mover nada: o Airflow reorganiza as pastas
-  antigas quando liga.
-- **Não apague `prefeituras/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
-  guardado. Eles podem trazer CPF inteiro.
-- Pode apagar o resto de `receita-federal/` a qualquer momento. A próxima carga refaz.
-- O histórico do Airflow não fica aqui, e sim em volumes do Docker.
+- Pastas de versões antigas são reorganizadas sozinhas quando o Airflow liga.
 
 ## Banco principal: `fiscaliza.db`
 
@@ -243,6 +241,7 @@ erDiagram
     execucao {
         integer id PK
         integer regra_id FK
+        text prefeitura_ibge FK
         text inicio
         text fim
         integer achados
@@ -294,6 +293,7 @@ erDiagram
         text resposta
     }
     regra ||--o{ execucao : "regra_id"
+    prefeitura |o--o{ execucao : "prefeitura_ibge"
     regra ||--o{ indicio : "regra_id"
     prefeitura ||--o{ indicio : "prefeitura_ibge"
     pessoa |o--o{ indicio : "pessoa_id"

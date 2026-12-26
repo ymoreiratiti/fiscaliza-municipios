@@ -5,13 +5,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import pendulum
+from airflow.sdk import Asset
 
 RAIZ = Path(os.environ.get("FISCALIZA_RAIZ", Path(__file__).parents[1]))
 DADOS = RAIZ / "dados"
 BANCO = DADOS / "fiscaliza.db"
 RECEITA = DADOS / "receita-federal"
-# Avisa as prefeituras de que há uma base nova, para as regras que a usam rodarem de novo.
-BASE_DA_RECEITA = "base-receita-cnpj"
+
+# Avisos de que chegou dado novo. As DAGs de inconsistências esperam por eles.
+CEIS = Asset("ceis")
+CNEP = Asset("cnep")
+CNPJ = Asset("receita")
 
 MES = r"^20\d\d-(0[1-9]|1[0-2])$"
 

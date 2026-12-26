@@ -6,6 +6,9 @@ colunas de COLUNAS e pode usar a função nome_busca().
 
 `fatores` é uma lista JSON de pares, com o código do fator e o motivo escrito para quem revisa. Se for nula,
 faltou um dado para decidir: a linha entra na contagem de não avaliados e não vira indício.
+
+Uma linha opcional, `-- precisa: contratos, receita`, diz os dados que a regra exige. Sem ela, vale PRECISA.
+O SQL olha todas as prefeituras, e `cruzar` guarda só os indícios da que foi pedida.
 """
 
 import hashlib
@@ -19,14 +22,16 @@ from pathlib import Path
 from sqlalchemy import Engine, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
-from fiscaliza.coletores import cgu
 from fiscaliza.formatos import reais
 from fiscaliza.modelos import Coleta, Evidencia, Execucao, Fonte, Indicio, RegistroBruto, Regra
 from fiscaliza.notas import GRAVIDADE_MAXIMA, Nota
+from fiscaliza.orquestracao import RECEITA
+from fiscaliza.receita.carga import mes_carregado
 
 PASTA = Path(__file__).with_name("regras")
+PRECISA = "contratos, CEIS, CNEP"
 COLUNAS = ["chave", "prefeitura_ibge", "pessoa_id", "resumo", "valor_centavos", "fatores", "evidencias"]
-_NOTAS = re.compile(r"^-- (?:gravidade|peso)\b.*\n", re.MULTILINE)
+_NOTAS = re.compile(r"^-- (?:gravidade|peso|precisa)\b.*\n", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,7 @@ class ArquivoDeRegra:
     sql: str
     gravidade: int
     pesos: dict[str, int] = field(hash=False)
+    precisa: frozenset[str]
 
     @property
     def sha256(self) -> str:
@@ -57,14 +63,15 @@ class Cruzamento:
     nao_avaliados: int
 
 
-def conferir_dados(banco: Engine, ibge: str) -> None:
-    """Sem todas as fontes, as regras não achariam nada e pareceria que está tudo certo."""
+def dados_que_faltam(banco: Engine, regra: ArquivoDeRegra, ibge: str) -> list[str]:
+    """Sem todos os dados, a regra não acharia nada e pareceria que está tudo certo."""
     da_prefeitura = or_(Fonte.prefeitura_ibge == ibge, Fonte.prefeitura_ibge.is_(None))
     consulta = select(Coleta.conjunto).join(Fonte).where(Coleta.situacao == "ok", da_prefeitura)
     with Session(banco) as sessao:
         coletadas = set(sessao.scalars(consulta))
-    if faltam := {"contratos", *cgu.LISTAS} - coletadas:
-        raise RuntimeError(f"Falta coletar: {', '.join(sorted(faltam))}")
+    if mes_carregado(RECEITA):
+        coletadas.add("receita")
+    return sorted(regra.precisa - coletadas)
 
 
 def carregar(pasta: Path = PASTA) -> list[ArquivoDeRegra]:
@@ -78,24 +85,31 @@ def carregar(pasta: Path = PASTA) -> list[ArquivoDeRegra]:
         pesos = {c: int(p) for c, p in re.findall(r"^-- peso (\w+): (-?\d+)$", sql, re.MULTILINE)}
         if not gravidade or int(gravidade[1]) > GRAVIDADE_MAXIMA or not pesos:
             raise ValueError(f"{caminho.name} precisa de gravidade, até {GRAVIDADE_MAXIMA}, e de pesos")
+        precisa = re.search(r"^-- precisa: (.+)$", sql, re.MULTILINE)
         regras.append(
-            ArquivoDeRegra(caminho.stem, sql=sql, gravidade=int(gravidade[1]), pesos=pesos, **cabecalho)
+            ArquivoDeRegra(
+                caminho.stem,
+                sql=sql,
+                gravidade=int(gravidade[1]),
+                pesos=pesos,
+                precisa=frozenset((precisa[1] if precisa else PRECISA).split(", ")),
+                **cabecalho,
+            )
         )
     return regras
 
 
-def cruzar(banco: Engine, regra: ArquivoDeRegra) -> Cruzamento:
+def cruzar(banco: Engine, regra: ArquivoDeRegra, ibge: str) -> Cruzamento:
     with Session(banco) as sessao, sessao.begin():
-        execucao = Execucao(regra_id=_versao_atual(sessao, regra).id, inicio=_agora())
+        execucao = Execucao(regra_id=_versao_atual(sessao, regra).id, prefeitura_ibge=ibge, inicio=_agora())
         sessao.add(execucao)
         sessao.flush()
         resultado = sessao.connection().exec_driver_sql(regra.sql)
         if list(resultado.keys()) != COLUNAS:
             raise ValueError(f"A regra {regra.codigo} deve devolver as colunas {', '.join(COLUNAS)}")
-        linhas = resultado.mappings().all()
-        existentes = {
-            i.chave: i for i in sessao.scalars(select(Indicio).filter_by(regra_id=execucao.regra_id))
-        }
+        linhas = [linha for linha in resultado.mappings() if linha["prefeitura_ibge"] == ibge]
+        gravados = select(Indicio).filter_by(regra_id=execucao.regra_id, prefeitura_ibge=ibge)
+        existentes = {indicio.chave: indicio for indicio in sessao.scalars(gravados)}
         achados = novos = 0
         for linha in linhas:
             if linha["fatores"] is None:

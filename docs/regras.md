@@ -1,0 +1,100 @@
+# Regras e dossiê
+
+## O que é verificado
+
+| Regra | O que aponta |
+| --- | --- |
+| `empresa-punida-contratada` | Contrato que começou enquanto o fornecedor estava proibido de contratar |
+| `fornecedores-ligados` | Fornecedores diferentes da mesma prefeitura com o mesmo endereço, telefone ou e-mail na Receita |
+
+## Do indício ao tribunal de contas
+
+1. No painel, abra o caso, confira os links e aprove ou descarte cada indício, anotando o motivo.
+2. Gere o dossiê. Ele traz só os aprovados, com valores, links, ressalvas, uma imagem da página de cada contrato e o código
+   que identifica cada arquivo coletado.
+3. Leia o PDF inteiro e envie você mesmo pelo site do órgão.
+4. Registre no painel a data, o protocolo e, depois, a resposta.
+
+Duas páginas ficam sem imagem: a da CGU, que bloqueia acesso automático, e a de contrato com pessoa física, que mostra o
+CPF inteiro.
+
+Todo registro guarda o link de onde pode ser conferido. Quando a página não abre direto nele, o painel diz quais filtros
+preencher.
+
+## As duas notas
+
+Cada caso tem duas notas, de 0 a 100, e o painel mostra a conta. De 70 para cima é alta, e abaixo de 40, baixa. A fila segue a
+multiplicação das duas, com os casos descartados no fim.
+
+**As notas só ordenam a fila.** Não são a chance de haver irregularidade e não vão para o dossiê.
+
+- **Confiança:** o quanto os dados sustentam o indício. Os fatores são de cada regra, e vale o indício mais forte que não foi
+  descartado.
+- **Relevância:** o quanto vale investigar primeiro. A conta é a mesma para todas as regras, em `fiscaliza/notas.py`:
+
+| Parte da relevância | Pontos |
+| --- | --- |
+| Gravidade da regra | 35 para empresa punida, 15 para fornecedores ligados |
+| Valor somado dos contratos | 10 com qualquer valor, 20 a partir de R$ 65 mil, 35 a partir de R$ 500 mil, 50 a partir de R$ 5 milhões |
+| Outras regras que apontam um fornecedor do caso | 15 por regra, até 30 |
+
+## Empresa punida contratada
+
+| Fator da confiança | Pontos |
+| --- | --- |
+| Mesmo CNPJ no contrato e na punição | 60 |
+| Punição de outra unidade da mesma empresa | 55 |
+| Pessoa física com o mesmo nome e a mesma parte visível do CPF | 30 |
+| Punição que vale em todo o país ou dada pela própria prefeitura | 35 |
+| Suspensão da Lei 8.666 dada por outro órgão, ou punição sem alcance informado | 5 |
+| Contrato sem data de início, num ano inteiro coberto pela punição | −60 |
+
+- O STJ entende que a suspensão da Lei 8.666 vale em todo o país (REsp 2.211.999), mas o TCU já a limitou ao órgão que puniu.
+- Punições restritas a outro órgão ou município não entram, porque não impedem o contrato.
+- Uma punição que terminou antes da primeira carga não é vista, porque a CGU publica só as que estão em vigor.
+
+## Fornecedores ligados
+
+Compara o cadastro dos fornecedores da mesma prefeitura na Receita. Cada par de empresas é um indício, e matriz e filiais
+contam como uma só.
+
+Quanto mais empresas ativas no país usam o mesmo contato, menos ele vale. Prédio comercial, coworking e escritório de
+contabilidade são divididos sem nada de errado.
+
+| Contato igual | Até 3 empresas no país | 4 a 10 | 11 a 50 | Mais de 50 |
+| --- | --- | --- | --- | --- |
+| E-mail | 40 | 25 | 10 | 0 |
+| Telefone | 30 | 15 | 5 | 0 |
+| Endereço, com o complemento | 30 | 15 | 5 | 0 |
+| Só o prédio | 10 | 5 | 0 | 0 |
+
+- E-mail que parece de escritório de contabilidade tira 25 pontos.
+- Só o prédio igual, ou só contatos usados por mais de 50 empresas, não gera indício.
+- Endereço sem complemento usa a contagem do prédio inteiro. Sem número, só é comparado se o complemento localizar, como em
+  "KM 5".
+- A rua precisa estar escrita igual, fora acentos e maiúsculas. Uma abreviação diferente pode esconder uma ligação.
+
+Dividir um contato não é irregular. O que merece verificação é se as empresas disputaram a mesma licitação como concorrentes,
+o que os dados coletados ainda não mostram.
+
+## Incluir uma regra
+
+1. Crie um arquivo `.sql` em `fiscaliza/regras/`. O nome dele vira o da tarefa no Airflow.
+2. Comece com estas linhas, com um `peso` para cada fator da confiança:
+
+   ```sql
+   -- titulo: O que a regra aponta
+   -- fundamento: Lei e artigo
+   -- ressalva: O que pode explicar o caso sem haver irregularidade
+   -- precisa: contratos, CEIS, CNEP
+   -- gravidade: 20
+   -- peso nome_do_fator: 40
+   ```
+
+3. Devolva as colunas descritas no começo de `fiscaliza/cruzar.py`.
+4. Rode `docker compose up -d --build`.
+
+`precisa` aceita `contratos`, `servidores`, `CEIS`, `CNEP` e `receita`. A regra é pulada enquanto faltar algum.
+
+Mudar a consulta de uma regra cria outra versão dela, e os indícios precisam de nova revisão. Mudar só `precisa`, a gravidade
+ou os pesos refaz as notas e mantém as revisões.
