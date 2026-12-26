@@ -27,6 +27,7 @@ from fiscaliza.modelos import (
     Pessoa,
     RegistroBruto,
     Sancao,
+    SancaoVersao,
     ServidorMes,
 )
 from fiscaliza.normalizar import nome_busca
@@ -328,14 +329,16 @@ def _gravar_sancoes(sessao: Session, lista, coleta_id, arquivo_id, registros) ->
         chave = _chave_da_pessoa(dados_pessoa["tipo"], dados_pessoa["documento"], busca)
         if chave not in pessoas:
             pessoas[chave] = Pessoa(**dados_pessoa, nome_busca=busca)
+        original = RegistroBruto(**_original(arquivo_id, registro))
         campos |= {
             "pessoa": pessoas[chave],
-            "registro": RegistroBruto(**_original(arquivo_id, registro)),
+            "registro": original,
             "ultima_coleta_id": coleta_id,
             "sumiu_em": None,
         }
         for campo, valor in campos.items():
             setattr(sancao, campo, valor)
+        sancao.versoes.append(SancaoVersao(registro=original, coleta_id=coleta_id))
         sessao.add(sancao)
     sessao.flush()
     resultado.sumidos = sessao.execute(

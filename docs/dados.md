@@ -19,6 +19,7 @@ dados/
 ├── receita-federal/
 │   ├── atual.txt                             nome do arquivo em uso
 │   ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
+│   ├── historico.duckdb                      o que mudou de um mês para o outro
 │   ├── fornecedores/                         cadastro dos fornecedores consultados, para comprovar a origem
 │   │   └── <código do IBGE>-<ano-mês>-coleta<n>.json
 │   └── zips/<ano-mês>/                       só durante a carga; .part é um download pela metade
@@ -28,6 +29,7 @@ dados/
 
 - **Não apague** `prefeituras/`, `ceis/`, `cnep/` nem `receita-federal/fornecedores/`. O dossiê cita o SHA-256 de cada
   arquivo, que só comprova a origem com o arquivo guardado. Eles podem trazer CPF inteiro.
+- **Não apague** `receita-federal/historico.duckdb`. A base nova não traz os meses anteriores.
 - **Pode apagar** o resto de `receita-federal/`. A próxima carga refaz.
 - O número em `coleta<n>` é o `id` da tabela `coleta`.
 - Pastas de versões antigas são reorganizadas sozinhas quando o Airflow liga.
@@ -105,7 +107,7 @@ erDiagram
 ### Dados padronizados
 
 As tabelas são as mesmas para qualquer provedor. Quando um contrato muda, `registro_id` passa a apontar para o conteúdo
-novo, e `contrato_versao` guarda todos.
+novo, e `contrato_versao` guarda todos. `sancao_versao` faz o mesmo com as punições.
 
 `empresa` e `contato` trazem o cadastro dos fornecedores na Receita, copiado da base nacional a cada mês novo.
 `contato.busca` é o valor num formato que permite comparar, e `contato.empresas` conta quantas empresas ativas no país usam
@@ -138,6 +140,11 @@ erDiagram
         integer ultima_coleta_id FK
         text sumiu_em
         integer registro_id FK
+    }
+    sancao_versao {
+        integer sancao_id PK, FK
+        integer registro_id PK, FK
+        integer coleta_id FK
     }
     contrato {
         integer id PK
@@ -196,6 +203,9 @@ erDiagram
     pessoa ||--o{ sancao : "pessoa_id"
     coleta ||--o{ sancao : "ultima_coleta_id"
     registro_bruto ||--o{ sancao : "registro_id"
+    sancao ||--o{ sancao_versao : "sancao_id"
+    registro_bruto ||--o{ sancao_versao : "registro_id"
+    coleta ||--o{ sancao_versao : "coleta_id"
     prefeitura ||--o{ contrato : "prefeitura_ibge"
     fonte ||--o{ contrato : "fonte_id"
     licitacao |o--o{ contrato : "licitacao_id"
@@ -549,6 +559,23 @@ erDiagram
 ```
 
 <!-- fim -->
+
+## Histórico da Receita: `historico.duckdb`
+
+Antes de trocar a base, a carga compara os dois meses e guarda só as diferenças. A primeira carga é o ponto de partida, e o
+histórico começa na segunda. Empresa nova não conta como mudança.
+
+| Tabela | O que guarda |
+| --- | --- |
+| `mudancas` | Uma linha por campo alterado: `mes`, `cnpj`, `campo`, `antes` e `depois` |
+| `socios` | Uma linha por sócio que entrou ou saiu: `mes`, `cnpj_basico`, `movimento`, `nome`, `documento` e `qualificacao` |
+| `comparacoes` | Os meses comparados e quando |
+
+- Os campos são `nome`, `natureza`, `capital`, `nome_fantasia`, `situacao`, `atividade`, `atividades_secundarias`, `endereco`,
+  `telefone` e `email`. Nos três primeiros, `cnpj` traz só os 8 primeiros caracteres.
+- Situação, atividade, natureza, município e qualificação são os códigos da Receita.
+- `mes` é o mês da base em que a mudança apareceu, não o dia em que ela aconteceu.
+- Um sócio que muda de qualificação aparece como saída e entrada.
 
 ## Atualizar esta página
 

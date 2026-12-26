@@ -238,6 +238,19 @@ class Sancao(Base):
 
     pessoa: Mapped[Pessoa] = relationship()
     registro: Mapped[RegistroBruto] = relationship()
+    versoes: Mapped[list["SancaoVersao"]] = relationship()
+
+
+class SancaoVersao(Base):
+    """Uma linha por mudança na punição, como prazo ou abrangência; o conteúdo está em registro_bruto."""
+
+    __tablename__ = "sancao_versao"
+
+    sancao_id: Mapped[int] = _ref("sancao.id", primary_key=True)
+    registro_id: Mapped[int] = _ref("registro_bruto.id", primary_key=True)
+    coleta_id: Mapped[int] = _ref("coleta.id")
+
+    registro: Mapped[RegistroBruto] = relationship()
 
 
 class Licitacao(Base):

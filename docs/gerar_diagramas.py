@@ -13,7 +13,10 @@ FIM = "<!-- fim -->"
 
 GRUPOS = {
     "origem": ["provedor", "prefeitura", "fonte", "coleta", "arquivo_origem", "registro_bruto"],
-    "dados": ["pessoa", "sancao", "contrato", "contrato_versao", "servidor_mes", "empresa", "contato"],
+    "dados": [
+        "pessoa", "sancao", "sancao_versao", "contrato", "contrato_versao", "servidor_mes",
+        "empresa", "contato",
+    ],
     "previstas": [
         "licitacao", "participante", "aditivo", "despesa", "socio", "identificacao", "parametro",
     ],

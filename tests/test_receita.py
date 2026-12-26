@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from fiscaliza.receita import carga as modulo_carga
+from fiscaliza.receita import historico
 from fiscaliza.receita.carga import ErroNaCarga, base_atual, gerar_base
 from fiscaliza.receita.config import Config
 from fiscaliza.receita.fonte import Arquivo, ErroNaFonte, Receita
@@ -316,3 +317,51 @@ def test_zip_corrompido_e_apagado_para_baixar_de_novo(tmp_path, zips):
     with pytest.raises(ErroNaCarga, match="corrompido"):
         modulo_carga.conferir_zip(ruim)
     assert bom.exists() and not ruim.exists()
+
+
+def test_historico_guarda_so_o_que_mudou_de_um_mes_para_o_outro(gerar, zips):
+    pasta = gerar.config.pasta
+    primeira = gerar("2026-10")
+    assert historico.comparar(gerar.config, "2026-10", primeira.name) is None
+    modulo_carga.trocar_base(gerar.config, "2026-10", primeira.name)
+
+    igual = gerar("2026-11")
+    assert historico.comparar(gerar.config, "2026-11", igual.name) == {}
+    modulo_carga.trocar_base(gerar.config, "2026-11", igual.name)
+
+    def trocar(nome, *pares):
+        texto = DADOS[nome]
+        for antes, depois in pares:
+            assert antes in texto
+            texto = texto.replace(antes, depois)
+        zips[f"{nome}.zip"] = criar_zip(nome, texto)
+
+    trocar("Empresas0", ("1000,50", "2000,00"))
+    # Uma empresa que só aparece agora, com o sócio dela, não é mudança.
+    zips["Empresas2.zip"] = criar_zip("E", linha("99888777", "NOVA LTDA", "2062", "49", "1,00", "01", ""))
+    zips["Socios2.zip"] = criar_zip(
+        "S", linha("99888777", "2", "ANA", "***1**", "49", "", "", "", "", "", "")
+    )
+    trocar("Estabelecimentos1", ('"08"', '"02"'), ("33334444", "55556666"), ("a@exemplo", "A@EXEMPLO"))
+    trocar("Socios1", ("***999999**", "***888888**"))
+    nova = gerar("2026-12")
+    esperado = {"capital": 1, "situacao": 1, "sócio entrou": 1, "sócio saiu": 1, "telefone": 2}
+    for _ in range(2):  # repetir a tarefa não duplica
+        assert historico.comparar(gerar.config, "2026-12", nova.name) == esperado
+    historia = pasta / historico.ARQUIVO
+    assert consultar(historia, "SELECT * FROM mudancas WHERE campo <> 'telefone' ORDER BY campo") == [
+        ("2026-12", "12ABC345", "capital", "1000.50", "2000.00"),
+        ("2026-12", "11222333000181", "situacao", "08", "02"),
+    ]
+    assert consultar(historia, "SELECT mes, movimento, documento FROM socios ORDER BY movimento") == [
+        ("2026-12", "entrou", "***888888**"),
+        ("2026-12", "saiu", "***999999**"),
+    ]
+    modulo_carga.trocar_base(gerar.config, "2026-12", nova.name)
+    assert historia.exists()
+    # Carregar de novo o mesmo mês, ou um mais antigo, não mexe no que já foi guardado.
+    assert historico.comparar(gerar.config, "2026-12", nova.name) is None
+    assert consultar(historia, "SELECT de, para FROM comparacoes ORDER BY para") == [
+        ("2026-10", "2026-11"),
+        ("2026-11", "2026-12"),
+    ]

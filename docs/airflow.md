@@ -42,7 +42,10 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
 A lista de contratos não mostra mudanças que só aparecem na página de cada um, como um anexo novo. Para pegá-las, use
 **Coleta completa** cerca de uma vez por mês.
 
-As versões antigas não se perdem: um contrato alterado guarda a anterior, e o que sai do portal recebe a data em que saiu.
+As versões antigas não se perdem:
+
+- Um contrato ou uma punição que muda guarda a versão anterior, e o que sai da fonte recebe a data em que saiu.
+- A Receita guarda, a cada mês novo, as mudanças de sócios, endereço, contato, situação, capital e atividade.
 
 ## Memória e disco
 

@@ -29,6 +29,12 @@ def test_lista_nacional_traz_so_o_que_mudou(cruzamento):
         ("3",)
     ]
     assert cruzamento.sql.execute("SELECT count(*) FROM pessoa").fetchone() == (1,)
+    versoes = cruzamento.sql.execute("""
+        SELECT s.codigo, r.dados_json ->> '$."DATA FINAL SANÇÃO"' FROM sancao_versao v
+        JOIN sancao s ON s.id = v.sancao_id JOIN registro_bruto r ON r.id = v.registro_id
+        WHERE s.codigo IN ('1', '2') ORDER BY v.registro_id
+    """).fetchall()
+    assert versoes == [("1", "31/12/2027"), ("2", "31/12/2027"), ("2", "")]
 
 
 def test_cpf_da_lista_nacional_e_mascarado_ate_em_texto_livre(cruzamento):

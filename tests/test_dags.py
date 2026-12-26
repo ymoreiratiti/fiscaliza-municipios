@@ -77,10 +77,11 @@ def test_inconsistencias_rodam_quando_chega_dado_novo(dags):
 
 def test_receita_so_troca_a_base_no_fim(dags):
     assert ordem(dags["receita"]) == {
-        "escolher_mes": {"listar_arquivos", "baixar", "gerar_base", "trocar_base"},
+        "escolher_mes": {"listar_arquivos", "baixar", "gerar_base", "comparar", "trocar_base"},
         "listar_arquivos": {"baixar", "gerar_base"},
         "baixar": {"gerar_base"},
-        "gerar_base": {"trocar_base"},
+        "gerar_base": {"comparar", "trocar_base"},
+        "comparar": {"trocar_base"},
         "trocar_base": set(),
     }
 

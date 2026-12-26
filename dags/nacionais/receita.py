@@ -2,6 +2,7 @@
 
 Confere toda semana e só baixa quando há um mês novo completo. Cada arquivo é uma tarefa, que retoma o
 download de onde parou. A base em uso só é trocada depois que a nova foi gerada e conferida.
+Antes da troca, o que mudou no cadastro das empresas vai para `historico.duckdb`.
 """
 
 from datetime import timedelta
@@ -93,6 +94,15 @@ with DAG(
         por_nome = {a["nome"]: Arquivo(**a) for a in arquivos}
         return carga.gerar_base(Config(RECEITA), mes, por_nome).name
 
+    @task(task_display_name="Guardar o que mudou desde o mês anterior", execution_timeout=timedelta(hours=3))
+    def comparar(mes: str, nova: str) -> dict[str, int] | None:
+        from fiscaliza.receita import historico
+        from fiscaliza.receita.config import Config
+
+        totais = historico.comparar(Config(RECEITA), mes, nova)
+        print("Não há mês anterior para comparar" if totais is None else totais)
+        return totais
+
     @task(task_display_name="Pôr a base em uso", outlets=[CNPJ])
     def trocar_base(mes: str, nova: str) -> None:
         from fiscaliza.receita import carga
@@ -104,4 +114,4 @@ with DAG(
     arquivos = listar_arquivos(mes)
     base = gerar_base(mes, arquivos)
     baixar.partial(mes=mes).expand(arquivo=arquivos) >> base
-    trocar_base(mes, base)
+    comparar(mes, base) >> trocar_base(mes, base)
