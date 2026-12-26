@@ -101,6 +101,27 @@ def test_outro_site_nao_le_nem_altera_o_painel(cliente):
         assert cliente.post(cliente.caso + "/revisao", data=dados, headers=origem).status_code == 403
 
 
+def test_na_rede_o_painel_exige_a_senha_da_instalacao(cruzamento, tmp_path):
+    senha = painel.senha_da_rede(tmp_path)
+    arquivo = tmp_path / "senha-do-painel.txt"
+    assert (len(senha) > 20, arquivo.stat().st_mode & 0o777) == (True, 0o600)
+    assert painel.senha_da_rede(tmp_path) == senha
+    cliente = painel.criar(cruzamento.motor, tmp_path, senha).test_client()
+    rede = {"Host": "192.0.2.10:8000"}
+    for errada in (None, ("eu", ""), ("eu", senha + "x")):
+        assert cliente.get("/", headers=rede, auth=errada).status_code == 401
+        assert (
+            cliente.post(
+                "/dossie/1/envio", headers=rede | {"Origin": "http://192.0.2.10:8000"}, auth=errada
+            ).status_code
+            == 401
+        )
+    assert cliente.get("/static/estilo.css", headers=rede).status_code == 401
+    assert cliente.get("/", headers=rede, auth=("eu", senha)).status_code == 200
+    outro = rede | {"Origin": "http://outro-site.example"}
+    assert cliente.post("/dossie/1/envio", headers=outro, auth=("eu", senha)).status_code == 403
+
+
 def test_pagina_de_pessoa_fisica_nao_e_fotografada(cruzamento):
     pessoa = {"CPF OU CNPJ DO SANCIONADO": "12345678909", "NOME DO SANCIONADO": "PADARIA SAO JOSE LTDA"}
     cruzamento.coletar_sancoes(sancao(**pessoa))

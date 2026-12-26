@@ -108,3 +108,19 @@ def test_ultimo_periodo_com_dados(portal, conjunto, publicado, hoje):
 def test_sem_nenhum_periodo_recente_avisa(portal):
     with pytest.raises(LayoutInesperado, match="2026-07 a 2026-12"):
         abaco.ultimo_periodo(None, "servidores", date(2026, 12, 26))
+
+
+def test_coletar_so_um_conjunto_no_periodo_mais_recente(tmp_path, monkeypatch):
+    (tmp_path / "p.toml").write_text(CADASTRO)
+    chamadas = []
+    monkeypatch.setattr(abaco, "ultimo_periodo", lambda prefeitura, conjunto, hoje: "2026-11")
+    monkeypatch.setattr(carga, "coletar", lambda *a: chamadas.append(a[2:4]) or carga.Resultado())
+    base = ["--dados", str(tmp_path), "--cadastro", str(tmp_path / "p.toml"), "coletar", "0000000"]
+    assert linha_de_comando.main([*base, "--ultimo", "servidores"]) == 0
+    assert chamadas == [("servidores", "2026-11")]
+    with pytest.raises(SystemExit):
+        linha_de_comando.main([*base, "--ultimo", "servidores", "--ano", "2026"])
+
+
+def test_cruzar_sem_dados_devolve_codigo_proprio(tmp_path):
+    assert linha_de_comando.main(["--dados", str(tmp_path), "cruzar"]) == linha_de_comando.FALTAM_DADOS

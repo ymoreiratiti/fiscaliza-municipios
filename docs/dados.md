@@ -1,0 +1,537 @@
+# Dados: pastas e bancos
+
+São dois bancos. O `fiscaliza.db` (SQLite) guarda o que foi coletado das prefeituras e da CGU, os indícios e as suas
+decisões. O da Receita (DuckDB) é uma cópia nacional, trocada inteira a cada mês. Nada em `dados/` vai para o Git.
+
+## A pasta `dados/`
+
+```text
+dados/
+├── fiscaliza.db                              banco principal
+├── senha-do-painel.txt                       criada na primeira vez que o painel atende a rede
+├── originais/                                arquivos como vieram, para comprovar a origem
+│   ├── <código do IBGE>/
+│   │   ├── contratos-<ano>-coleta<n>.zip     planilha, lista e páginas dos contratos novos ou alterados
+│   │   └── servidores-<ano-mês>-coleta<n>.xls
+│   └── nacional/
+│       ├── ceis-<data>-coleta<n>.zip
+│       └── cnep-<data>-coleta<n>.zip
+├── dossies/
+│   └── <código do IBGE>/
+│       └── dossie-<n>.pdf
+└── receita/
+    ├── atual.txt                             nome do arquivo em uso
+    ├── cnpj-<ano-mês>-<geração>.duckdb       base de CNPJ
+    ├── atualizar.lock                        impede duas cargas ao mesmo tempo
+    └── zips/<ano-mês>/                       só durante a carga
+```
+
+- O número em `coleta<n>` é o `id` da tabela `coleta`.
+- **Não apague `originais/`.** O dossiê cita o SHA-256 de cada arquivo, que só serve de comprovação com o arquivo
+  guardado. Eles podem trazer CPF inteiro.
+- Pode apagar `receita/` a qualquer momento. A próxima carga refaz.
+- O histórico e a senha do Airflow não ficam aqui, e sim em volumes do Docker.
+
+## Banco principal: `fiscaliza.db`
+
+Convenções: dinheiro em centavos, datas em texto no formato AAAA-MM-DD, CNPJ completo e CPF mascarado. As classes estão em
+`fiscaliza/modelos.py`, e as mudanças, em `fiscaliza/migracoes/versions/`.
+
+Nos diagramas, o texto na linha é a coluna que faz a ligação. Uma tabela sem colunas está detalhada em outro diagrama.
+
+### Origem
+
+Cada coleta guarda o arquivo baixado, e cada registro aponta para a linha do arquivo e para a página pública onde pode
+ser conferido.
+
+<!-- diagrama origem -->
+
+```mermaid
+erDiagram
+    provedor {
+        integer id PK
+        text codigo
+        text nome
+    }
+    prefeitura {
+        text ibge PK
+        text nome
+        text uf
+        text cnpj
+    }
+    fonte {
+        integer id PK
+        text codigo
+        text prefeitura_ibge FK
+        integer provedor_id FK
+        text url_base
+        text config_json
+    }
+    coleta {
+        integer id PK
+        integer fonte_id FK
+        text conjunto
+        text periodo
+        text inicio
+        text fim
+        text situacao
+        text erro
+    }
+    arquivo_origem {
+        integer id PK
+        integer coleta_id FK
+        text url
+        text caminho
+        text sha256
+        text baixado_em
+    }
+    registro_bruto {
+        integer id PK
+        integer arquivo_id FK
+        integer linha
+        text dados_json
+        text url_fonte
+        text consulta
+    }
+    prefeitura |o--o{ fonte : "prefeitura_ibge"
+    provedor |o--o{ fonte : "provedor_id"
+    fonte ||--o{ coleta : "fonte_id"
+    coleta ||--o{ arquivo_origem : "coleta_id"
+    arquivo_origem ||--o{ registro_bruto : "arquivo_id"
+```
+
+<!-- fim -->
+
+### Dados padronizados
+
+As tabelas são as mesmas para qualquer provedor. Quando um contrato muda, `registro_id` passa a apontar para o conteúdo
+novo, e `contrato_versao` guarda todos.
+
+<!-- diagrama dados -->
+
+```mermaid
+erDiagram
+    pessoa {
+        integer id PK
+        text tipo
+        text documento
+        text nome
+        text nome_busca
+    }
+    sancao {
+        integer id PK
+        integer pessoa_id FK
+        text lista
+        text codigo
+        text tipo
+        text abrangencia
+        text fundamento
+        text orgao
+        text orgao_uf
+        text orgao_esfera
+        text inicio
+        text fim
+        integer ultima_coleta_id FK
+        text sumiu_em
+        integer registro_id FK
+    }
+    contrato {
+        integer id PK
+        text prefeitura_ibge FK
+        integer fonte_id FK
+        text chave_fonte
+        text numero
+        integer licitacao_id FK
+        integer fornecedor_id FK
+        text objeto
+        text ramo
+        text inicio
+        text fim
+        integer valor_centavos
+        text situacao
+        integer ultima_coleta_id FK
+        text sumiu_em
+        integer registro_id FK
+    }
+    contrato_versao {
+        integer contrato_id PK, FK
+        integer registro_id PK, FK
+        integer coleta_id FK
+    }
+    servidor_mes {
+        integer id PK
+        text prefeitura_ibge FK
+        integer fonte_id FK
+        text mes
+        text nome
+        text nome_busca
+        integer pessoa_id FK
+        text cargo
+        text tipo
+        text lotacao
+        integer basico_centavos
+        integer bruto_centavos
+        integer liquido_centavos
+        integer registro_id FK
+    }
+    pessoa ||--o{ sancao : "pessoa_id"
+    coleta ||--o{ sancao : "ultima_coleta_id"
+    registro_bruto ||--o{ sancao : "registro_id"
+    prefeitura ||--o{ contrato : "prefeitura_ibge"
+    fonte ||--o{ contrato : "fonte_id"
+    licitacao |o--o{ contrato : "licitacao_id"
+    pessoa |o--o{ contrato : "fornecedor_id"
+    coleta ||--o{ contrato : "ultima_coleta_id"
+    registro_bruto ||--o{ contrato : "registro_id"
+    contrato ||--o{ contrato_versao : "contrato_id"
+    registro_bruto ||--o{ contrato_versao : "registro_id"
+    coleta ||--o{ contrato_versao : "coleta_id"
+    prefeitura ||--o{ servidor_mes : "prefeitura_ibge"
+    fonte ||--o{ servidor_mes : "fonte_id"
+    pessoa |o--o{ servidor_mes : "pessoa_id"
+    registro_bruto ||--o{ servidor_mes : "registro_id"
+```
+
+<!-- fim -->
+
+### Regras, indícios e dossiês
+
+Uma regra gera indícios, e cada indício aponta os registros que o sustentam em `evidencia`. Vale a revisão mais recente.
+O dossiê leva só os aprovados.
+
+<!-- diagrama indicios -->
+
+```mermaid
+erDiagram
+    regra {
+        integer id PK
+        text codigo
+        integer versao
+        text titulo
+        text fundamento
+        text ressalva
+        text sql_sha256
+        integer ativa
+    }
+    execucao {
+        integer id PK
+        integer regra_id FK
+        text inicio
+        text fim
+        integer achados
+        integer nao_avaliados
+    }
+    indicio {
+        integer id PK
+        integer regra_id FK
+        text chave
+        text prefeitura_ibge FK
+        integer pessoa_id FK
+        text resumo
+        integer valor_centavos
+        text confianca
+        integer primeira_execucao_id FK
+        integer ultima_execucao_id FK
+    }
+    evidencia {
+        integer indicio_id PK, FK
+        integer registro_id PK, FK
+    }
+    revisao {
+        integer id PK
+        integer indicio_id FK
+        text data
+        text decisao
+        text motivo
+    }
+    dossie {
+        integer id PK
+        text regra_codigo
+        text prefeitura_ibge FK
+        integer pessoa_id FK
+        text criado_em
+        text caminho
+        text sha256
+    }
+    dossie_indicio {
+        integer dossie_id PK, FK
+        integer indicio_id PK, FK
+    }
+    envio {
+        integer dossie_id PK, FK
+        text orgao
+        text enviado_em
+        text protocolo
+        text respondido_em
+        text resposta
+    }
+    regra ||--o{ execucao : "regra_id"
+    regra ||--o{ indicio : "regra_id"
+    prefeitura ||--o{ indicio : "prefeitura_ibge"
+    pessoa |o--o{ indicio : "pessoa_id"
+    execucao ||--o{ indicio : "primeira_execucao_id"
+    execucao ||--o{ indicio : "ultima_execucao_id"
+    indicio ||--o{ evidencia : "indicio_id"
+    registro_bruto ||--o{ evidencia : "registro_id"
+    indicio ||--o{ revisao : "indicio_id"
+    prefeitura ||--o{ dossie : "prefeitura_ibge"
+    pessoa ||--o{ dossie : "pessoa_id"
+    dossie ||--o{ dossie_indicio : "dossie_id"
+    indicio ||--o{ dossie_indicio : "indicio_id"
+    dossie ||--o| envio : "dossie_id"
+```
+
+<!-- fim -->
+
+Duas views ajudam nas consultas: `indicio_fonte` junta cada indício aos links e arquivos de origem, e
+`indicio_publicavel` traz só os aprovados, ainda válidos e com fonte. Apesar do nome, nada é publicado.
+
+### Previstas, ainda vazias
+
+Já existem no banco, mas nenhum coletor as preenche.
+
+<!-- diagrama previstas -->
+
+```mermaid
+erDiagram
+    licitacao {
+        integer id PK
+        text prefeitura_ibge FK
+        integer fonte_id FK
+        text numero
+        text modalidade
+        text amparo
+        text objeto
+        text ramo
+        text data
+        integer valor_centavos
+        integer registro_id FK
+    }
+    participante {
+        integer licitacao_id PK, FK
+        integer pessoa_id PK, FK
+        integer venceu
+    }
+    aditivo {
+        integer id PK
+        integer contrato_id FK
+        text data
+        text tipo
+        integer valor_centavos
+        text novo_fim
+        integer registro_id FK
+    }
+    despesa {
+        integer id PK
+        text prefeitura_ibge FK
+        integer fonte_id FK
+        text empenho
+        text fase
+        text data
+        text orgao
+        integer credor_id FK
+        integer contrato_id FK
+        integer valor_centavos
+        integer registro_id FK
+    }
+    empresa {
+        integer pessoa_id PK, FK
+        text abertura
+        text situacao
+        text cnae
+        text endereco_busca
+        text referencia
+    }
+    socio {
+        integer empresa_id PK, FK
+        integer pessoa_id PK, FK
+        text qualificacao
+        text entrada
+        text referencia PK
+    }
+    identificacao {
+        integer id PK
+        integer de_pessoa_id FK
+        integer para_pessoa_id FK
+        text metodo
+        text confianca
+        integer revisado
+    }
+    parametro {
+        text codigo PK
+        text inicio PK
+        text fim
+        integer valor
+        text fundamento
+    }
+    prefeitura ||--o{ licitacao : "prefeitura_ibge"
+    fonte ||--o{ licitacao : "fonte_id"
+    registro_bruto |o--o{ licitacao : "registro_id"
+    licitacao ||--o{ participante : "licitacao_id"
+    pessoa ||--o{ participante : "pessoa_id"
+    contrato ||--o{ aditivo : "contrato_id"
+    registro_bruto |o--o{ aditivo : "registro_id"
+    prefeitura ||--o{ despesa : "prefeitura_ibge"
+    fonte ||--o{ despesa : "fonte_id"
+    pessoa |o--o{ despesa : "credor_id"
+    contrato |o--o{ despesa : "contrato_id"
+    registro_bruto ||--o{ despesa : "registro_id"
+    pessoa ||--o| empresa : "pessoa_id"
+    empresa ||--o{ socio : "empresa_id"
+    pessoa ||--o{ socio : "pessoa_id"
+    pessoa ||--o{ identificacao : "de_pessoa_id"
+    pessoa ||--o{ identificacao : "para_pessoa_id"
+```
+
+<!-- fim -->
+
+## Base da Receita: DuckDB
+
+Fica num arquivo à parte porque tem mais de 200 milhões de linhas e é trocada inteira a cada mês. Não há ligação física
+com o `fiscaliza.db`: o caminho entre os dois é o CNPJ, comparando os 8 primeiros caracteres de `pessoa.documento` com
+`cnpj_basico`.
+
+- O CNPJ completo é `cnpj_basico || cnpj_ordem || cnpj_dv`, em `estabelecimentos`.
+- `socios.documento` traz o CPF mascarado ou, se o sócio for empresa, só os 8 primeiros caracteres do CNPJ dela.
+- `municipio` é o código da Receita, não o do IBGE.
+- `socios_por_nome` repete os sócios ordenados por nome, sem acento, para a busca ser rápida.
+- `carga` diz o mês e a fonte da base. `arquivos` diz quantas linhas vieram de cada zip.
+- O DuckDB não declara chaves. As linhas do diagrama são as ligações usadas nas consultas, e alguns códigos não têm
+  descrição nas tabelas da Receita.
+
+<!-- diagrama receita -->
+
+```mermaid
+erDiagram
+    arquivos {
+        varchar nome
+        bigint tamanho
+        varchar modificado
+        bigint linhas
+        bigint rejeitadas
+    }
+    carga {
+        varchar referencia
+        varchar fonte
+        timestamp gerada_em
+    }
+    cnaes {
+        varchar codigo
+        varchar descricao
+    }
+    empresas {
+        varchar cnpj_basico
+        varchar razao_social
+        varchar natureza_juridica
+        varchar qualificacao_responsavel
+        decimal capital_social
+        varchar porte
+        varchar ente_federativo
+    }
+    estabelecimentos {
+        varchar cnpj_basico
+        varchar cnpj_ordem
+        varchar cnpj_dv
+        varchar matriz_filial
+        varchar nome_fantasia
+        varchar situacao
+        date data_situacao
+        varchar motivo_situacao
+        varchar cidade_exterior
+        varchar pais
+        date data_inicio
+        varchar cnae_principal
+        varchar cnaes_secundarios
+        varchar tipo_logradouro
+        varchar logradouro
+        varchar numero
+        varchar complemento
+        varchar bairro
+        varchar cep
+        varchar uf
+        varchar municipio
+        varchar ddd1
+        varchar telefone1
+        varchar ddd2
+        varchar telefone2
+        varchar ddd_fax
+        varchar fax
+        varchar email
+        varchar situacao_especial
+        date data_situacao_especial
+    }
+    linhas_rejeitadas {
+        varchar arquivo
+        bigint linha
+        varchar erro
+    }
+    motivos {
+        varchar codigo
+        varchar descricao
+    }
+    municipios {
+        varchar codigo
+        varchar descricao
+    }
+    naturezas {
+        varchar codigo
+        varchar descricao
+    }
+    paises {
+        varchar codigo
+        varchar descricao
+    }
+    qualificacoes {
+        varchar codigo
+        varchar descricao
+    }
+    simples {
+        varchar cnpj_basico
+        varchar opcao_simples
+        date data_opcao_simples
+        date data_exclusao_simples
+        varchar opcao_mei
+        date data_opcao_mei
+        date data_exclusao_mei
+    }
+    socios {
+        varchar cnpj_basico
+        varchar tipo
+        varchar nome
+        varchar documento
+        varchar qualificacao
+        date data_entrada
+        varchar pais
+        varchar representante_cpf
+        varchar representante_nome
+        varchar representante_qualificacao
+        varchar faixa_etaria
+    }
+    socios_por_nome {
+        varchar nome_busca
+        varchar documento
+        varchar cnpj_basico
+        varchar qualificacao
+        date data_entrada
+    }
+    empresas ||--|{ estabelecimentos : "cnpj_basico"
+    empresas ||--o{ socios : "cnpj_basico"
+    empresas ||--o| simples : "cnpj_basico"
+    empresas ||--o{ socios_por_nome : "cnpj_basico"
+    naturezas ||--o{ empresas : "natureza_juridica"
+    qualificacoes ||--o{ empresas : "qualificacao_responsavel"
+    qualificacoes ||--o{ socios : "qualificacao"
+    cnaes ||--o{ estabelecimentos : "cnae_principal"
+    motivos |o--o{ estabelecimentos : "motivo_situacao"
+    municipios |o--o{ estabelecimentos : "municipio"
+    paises |o--o{ estabelecimentos : "pais"
+    paises |o--o{ socios : "pais"
+    arquivos ||--o{ linhas_rejeitadas : "arquivo"
+```
+
+<!-- fim -->
+
+## Atualizar esta página
+
+Depois de mudar uma tabela, rode `python docs/gerar_diagramas.py`. Um teste avisa se os diagramas ficarem diferentes do
+código.

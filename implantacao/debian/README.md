@@ -1,71 +1,75 @@
 # Instalar numa LXC com Debian 13
 
-Funciona numa LXC sem privilégios do Proxmox, sem Docker. Use Debian 13, porque o Debian 12 traz um Python antigo
-demais. Reserve ao menos 2 GB de memória e 8 GB de disco.
+O Docker Compose liga o painel e o Airflow, que faz as coletas sozinho. Este guia usa os pacotes do próprio Debian 13.
+
+## Preparar a LXC
+
+No Proxmox, crie um contêiner sem privilégios com Debian 13:
+
+- **Memória:** 6 GB. Parado, o conjunto usa cerca de 1,5 GB. A carga da Receita usa mais 2 GB, e a coleta abre um
+  navegador.
+- **Disco:** 80 GB. A imagem do programa ocupa 4,5 GB e a base da Receita, 10 GB. Durante a carga mensal, a base nova e
+  os arquivos baixados pedem 45 GB livres.
+- **Processador:** 2 núcleos.
+- **Opções > Recursos:** ligue `nesting` e `keyctl`, sem os quais o Docker não funciona na LXC.
+
+O Proxmox recomenda uma máquina virtual para rodar Docker. A LXC costuma funcionar, mas, se o Docker der erro depois de
+uma atualização do Proxmox, uma VM com Debian 13 segue este mesmo guia.
 
 ## Instalar
 
 Como root, dentro da LXC:
 
 ```sh
-apt update && apt install -y git python3-venv libatomic1
-useradd --system --create-home --shell /bin/bash fiscaliza
+apt update && apt install -y git docker.io docker-cli docker-compose
 git clone https://github.com/ymoreiratiti/fiscaliza-municipios /opt/fiscaliza
-chown -R fiscaliza:fiscaliza /opt/fiscaliza
 cd /opt/fiscaliza
-runuser -u fiscaliza -- python3 -m venv .venv
-runuser -u fiscaliza -- .venv/bin/pip install -e .
-.venv/bin/playwright install-deps chromium
-runuser -u fiscaliza -- .venv/bin/playwright install chromium
+chown 1000:1000 dados
+echo 'FISCALIZA_ENDERECO=0.0.0.0' > .env
+docker compose up -d --build
 ```
 
-Faça a primeira coleta à mão. A de contratos leva de 15 a 20 minutos:
+A linha do `.env` permite abrir o painel e o Airflow de outros computadores da sua rede. Sem ela, só a própria LXC
+acessa.
+
+As coletas começam sozinhas assim que o Airflow liga. A primeira de contratos leva de 15 a 20 minutos, e a da
+Receita, cerca de uma hora e meia.
+
+## Abrir
+
+Cada instalação cria as próprias senhas na primeira vez. Para ver as duas:
 
 ```sh
-runuser -u fiscaliza -- .venv/bin/python -m fiscaliza atualizar 4304606
+cat dados/senha-do-painel.txt
+docker compose exec airflow cat /airflow/simple_auth_manager_passwords.json.generated
 ```
 
-## Deixar ligado
+| Endereço | Usuário | O que é |
+| --- | --- | --- |
+| `http://IP-DA-LXC:8000` | qualquer nome | Painel, para revisar os casos |
+| `http://IP-DA-LXC:8080` | `admin` | Airflow, para acompanhar e repetir as coletas |
+
+Não crie redirecionamento de porta para a LXC no roteador. A conexão não é cifrada, então as senhas protegem o acesso
+numa rede de confiança, mas não servem para a internet nem para uma rede compartilhada com estranhos. Nesse caso, apague
+a linha do `.env`, rode `docker compose up -d` e use um túnel SSH:
 
 ```sh
-cp implantacao/debian/fiscaliza-* /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now fiscaliza-painel.service fiscaliza-semanal.timer
+ssh -N -L 8000:localhost:8000 -L 8080:localhost:8080 usuario@IP-DA-LXC
 ```
 
-O painel fica sempre ligado, e a coleta roda toda segunda-feira de madrugada. Ela roda o
-comando `atualizar 4304606`, que traz os contratos do ano, a última folha publicada e as listas de punidos, e depois
-executa as regras. Se uma etapa falhar, ela para ali e tenta tudo de novo na semana seguinte.
-
-Para ver como foi a última coleta: `journalctl -u fiscaliza-semanal -n 50`.
-
-## Abrir o painel de outro computador
-
-O painel não tem senha, então ele só aceita acesso de dentro da LXC. Do seu computador, abra um túnel SSH:
-
-```sh
-ssh -N -L 8000:localhost:8000 usuario@IP-DA-LXC
-```
-
-Enquanto o comando estiver rodando, acesse <http://localhost:8000>. Só quem tem acesso SSH à LXC consegue abrir o
-painel. Use um usuário comum com a sua chave SSH, porque o Debian recusa senha para o root. Não crie redirecionamento
-de porta para a LXC no roteador.
-
-Se a porta 8000 já estiver em uso no seu computador, troque só o primeiro número, por exemplo `-L 8010:localhost:8000`,
-e acesse <http://localhost:8010>.
+Para trocar a senha do painel, apague `dados/senha-do-painel.txt` e rode `docker compose restart painel`.
 
 ## Atualizar
 
 ```sh
 cd /opt/fiscaliza
-runuser -u fiscaliza -- git pull
-runuser -u fiscaliza -- .venv/bin/pip install -e .
-.venv/bin/playwright install-deps chromium
-runuser -u fiscaliza -- .venv/bin/playwright install chromium
-systemctl restart fiscaliza-painel
+git pull
+docker compose up -d --build
+docker image prune -f
 ```
 
 ## Cópia de segurança
 
 Tudo o que importa está em `/opt/fiscaliza/dados/`: banco, arquivos originais e dossiês. O backup da LXC no Proxmox já
-inclui essa pasta. Ela contém dados pessoais, então guarde o backup num lugar seguro.
+inclui essa pasta. Ela contém dados pessoais, então guarde o backup num lugar seguro. O histórico do Airflow fica nos
+volumes do Docker e pode ser perdido sem prejuízo aos dados.

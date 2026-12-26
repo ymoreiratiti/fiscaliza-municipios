@@ -4,6 +4,7 @@ import argparse
 import re
 import sys
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy import Engine, case, func, select
@@ -23,6 +24,13 @@ from fiscaliza.modelos import (
     ServidorMes,
 )
 from fiscaliza.painel import criar as criar_painel
+from fiscaliza.painel import senha_da_rede
+from fiscaliza.receita import carga as receita
+from fiscaliza.receita.config import Config as ConfigDaReceita
+from fiscaliza.receita.fonte import ErroNaFonte
+
+# O Airflow usa este código para marcar o cruzamento como pulado, e não como falha.
+FALTAM_DADOS = 3
 
 
 def _mes(valor: str) -> str:
@@ -47,6 +55,11 @@ def main(argumentos: list[str] | None = None) -> int:
     coletar.add_argument("--ano", type=_ano, help="contratos do ano, em AAAA")
     coletar.add_argument("--mes", type=_mes, help="folha de servidores do mês, em AAAA-MM")
     coletar.add_argument(
+        "--ultimo",
+        choices=["contratos", "servidores"],
+        help="traz só esse conjunto, no período mais recente com dados no portal",
+    )
+    coletar.add_argument(
         "--completo",
         action="store_true",
         help="abre de novo a página de todos os contratos, mesmo sem mudança",
@@ -58,13 +71,22 @@ def main(argumentos: list[str] | None = None) -> int:
     atualizar.add_argument("--ano", type=_ano, help="o padrão é o ano mais recente com contratos no portal")
     atualizar.add_argument("--mes", type=_mes, help="o padrão é o último mês com folha publicada")
     comandos.add_parser("sancoes", help="baixa as listas nacionais de empresas e pessoas punidas")
+    base = comandos.add_parser("receita", help="baixa a base nacional de CNPJ, se houver mês novo")
+    base.add_argument("--mes", type=_mes, help="carga específica, em AAAA-MM")
+    base.add_argument("--forcar", action="store_true", help="gera de novo, mesmo com o mês já carregado")
+    base.add_argument("--so-baixar", action="store_true", help="deixa os arquivos prontos, sem gerar a base")
+    base.add_argument("--manter-zips", action="store_true", help="não apaga os arquivos baixados")
     comandos.add_parser("cruzar", help="executa as regras e mostra os indícios a verificar")
     painel = comandos.add_parser("painel", help="abre o painel local para revisar os casos")
-    painel.add_argument("--endereco", default="127.0.0.1", help="o padrão só aceita acesso deste computador")
+    painel.add_argument(
+        "--endereco", default="127.0.0.1", help="fora do padrão, que é só este computador, pede senha"
+    )
     painel.add_argument("--porta", type=int, default=8000)
     comandos.add_parser("resumo", help="mostra o que há no banco")
     opcoes = parser.parse_args(argumentos)
 
+    if opcoes.comando == "receita":
+        return _receita(opcoes)
     banco = bd.abrir(opcoes.dados / "fiscaliza.db")
     try:
         if opcoes.comando == "resumo":
@@ -74,7 +96,12 @@ def main(argumentos: list[str] | None = None) -> int:
         if opcoes.comando == "cruzar":
             return _cruzar(banco)
         if opcoes.comando == "painel":
-            criar_painel(banco, opcoes.dados.resolve()).run(opcoes.endereco, opcoes.porta)
+            dados = opcoes.dados.resolve()
+            na_rede = opcoes.endereco not in ("127.0.0.1", "localhost")
+            senha = senha_da_rede(dados) if na_rede else None
+            if na_rede:
+                print(f"A senha do painel está em {opcoes.dados / 'senha-do-painel.txt'}", flush=True)
+            criar_painel(banco, dados, senha).run(opcoes.endereco, opcoes.porta)
             return 0
         prefeituras = cadastro.carregar(opcoes.cadastro)
         if opcoes.prefeitura not in prefeituras:
@@ -88,22 +115,26 @@ def main(argumentos: list[str] | None = None) -> int:
 
 
 def _coletar(parser, banco, prefeitura, opcoes) -> int:
+    coletor = COLETORES[prefeitura.provedor]
     periodos = {"ano": opcoes.ano, "mes": opcoes.mes}
-    if not any(periodos.values()):
-        parser.error("informe --ano, --mes ou os dois")
+    if any(periodos.values()) == bool(opcoes.ultimo):
+        parser.error("informe --ano, --mes ou os dois, ou então só --ultimo")
+    if opcoes.ultimo and opcoes.ultimo not in prefeitura.paginas:
+        parser.error(f"{prefeitura.nome} não tem {opcoes.ultimo} no cadastro")
     conjuntos = [
         (conjunto, periodos[tipo])
-        for conjunto, tipo in COLETORES[prefeitura.provedor].CONJUNTOS.items()
-        if conjunto in prefeitura.paginas and periodos[tipo]
+        for conjunto, tipo in coletor.CONJUNTOS.items()
+        if conjunto in prefeitura.paginas and (periodos[tipo] or conjunto == opcoes.ultimo)
     ]
     falhas = 0
     for conjunto, periodo in conjuntos:
         try:
+            periodo = periodo or coletor.ultimo_periodo(prefeitura, conjunto, date.today())
             _coletar_conjunto(banco, prefeitura, conjunto, periodo, opcoes.dados, opcoes.completo)
         except Exception as erro:
             falhas += 1
             print(
-                f"{prefeitura.nome}, {conjunto} {periodo}: falhou ({type(erro).__name__}: {erro})",
+                f"{prefeitura.nome}, {conjunto} {periodo or ''}: falhou ({type(erro).__name__}: {erro})",
                 file=sys.stderr,
             )
     return 1 if falhas else 0
@@ -172,12 +203,29 @@ def _sancoes(banco: Engine, pasta: Path) -> int:
     return 1 if falhas else 0
 
 
+def _receita(opcoes) -> int:
+    config = ConfigDaReceita(opcoes.dados / "receita")
+    try:
+        receita.atualizar(
+            config,
+            opcoes.mes,
+            forcar=opcoes.forcar,
+            manter_zips=opcoes.manter_zips,
+            so_baixar=opcoes.so_baixar,
+            avisar=partial(print, flush=True),
+        )
+    except (ErroNaFonte, receita.ErroNaCarga) as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cruzar(banco: Engine) -> int:
     with Session(banco) as sessao:
         coletadas = set(sessao.scalars(select(Coleta.conjunto).where(Coleta.situacao == "ok")))
     if faltam := {"contratos", *cgu.LISTAS} - coletadas:
         print(f"Colete antes: {', '.join(sorted(faltam))}", file=sys.stderr)
-        return 1
+        return FALTAM_DADOS
     for regra in cruzar.carregar():
         r = cruzar.cruzar(banco, regra)
         print(

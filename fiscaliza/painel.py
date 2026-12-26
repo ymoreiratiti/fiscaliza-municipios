@@ -1,5 +1,6 @@
 """Painel local: revisar os casos, gerar o dossiê e registrar o envio. Não deve ser exposto na internet."""
 
+import os
 import secrets
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,11 +18,25 @@ SITUACOES = {"pendente": "A revisar", **DECISOES}
 CASO = "/caso/<regra>/<ibge>/<int:pessoa_id>"
 
 
-def criar(banco: Engine, dados: Path) -> Flask:
+def senha_da_rede(dados: Path) -> str:
+    """Senha para abrir o painel de outro computador. Cada instalação cria a sua na primeira vez."""
+    arquivo = dados / "senha-do-painel.txt"
+    if not arquivo.exists():
+        dados.mkdir(parents=True, exist_ok=True)
+        with open(arquivo, "x", opener=lambda nome, modo: os.open(nome, modo, 0o600)) as novo:
+            novo.write(secrets.token_urlsafe(16) + "\n")
+    if not (senha := arquivo.read_text().strip()):
+        raise RuntimeError(f"{arquivo} está vazio. Apague o arquivo para criar outra senha")
+    return senha
+
+
+def criar(banco: Engine, dados: Path, senha: str | None = None) -> Flask:
+    """Sem `senha`, o painel só responde a este computador."""
     app = Flask(__name__)
-    # Só este computador. Recusar outro nome de servidor impede que um site aberto no navegador leia o painel.
-    app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
-    app.secret_key = secrets.token_bytes()  # assina só os avisos na tela; não há login nem sessão
+    if senha is None:
+        # Recusar outro nome de servidor impede que um site aberto no navegador leia o painel.
+        app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
+    app.secret_key = secrets.token_bytes()  # assina só os avisos na tela; não há sessão
     app.jinja_env.filters.update(FILTROS)
     app.jinja_env.globals.update(situacoes=SITUACOES)
 
@@ -30,6 +45,15 @@ def criar(banco: Engine, dados: Path) -> Flask:
         request.host  # noqa: B018 - confere TRUSTED_HOSTS
         if request.method == "POST" and request.headers.get("Origin") != request.host_url.rstrip("/"):
             abort(403)
+
+    @app.before_request
+    def pedir_senha():
+        if senha is None:
+            return None
+        recebida = (request.authorization and request.authorization.password) or ""
+        if secrets.compare_digest(recebida.encode(), senha.encode()):
+            return None
+        return "Senha incorreta", 401, {"WWW-Authenticate": 'Basic realm="Painel", charset="UTF-8"'}
 
     @app.after_request
     def proteger(resposta):
