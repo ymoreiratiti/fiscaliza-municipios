@@ -63,7 +63,8 @@ def test_dossie_traz_so_o_que_foi_aprovado(cliente, cruzamento):
     assert "Aprove ao menos um" in enviar(cliente, rota).text
     revisar(cliente, cliente.indicios[0])
     revisar(cliente, cliente.indicios[1], decisao="descartado")
-    assert "Dossiê gerado" in enviar(cliente, rota).text
+    texto = enviar(cliente, rota).text
+    assert "Dossiê gerado" in texto and "não abriram: 1." in texto
     pdf = cliente.get("/dossie/1.pdf").text
     assert "0001/2026" in pdf and "0002/2026" not in pdf
     assert "R$ 10,00" in pdf and "https://portaldatransparencia.gov.br/sancoes/consulta/77" in pdf

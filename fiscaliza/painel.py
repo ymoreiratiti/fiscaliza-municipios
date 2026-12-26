@@ -102,8 +102,14 @@ def criar(banco: Engine, dados: Path) -> Flask:
         with Session(banco) as sessao, sessao.begin():
             atual = _caso(sessao, regra, ibge, pessoa_id)
             if atual.contar("aprovado"):
-                dossie.gerar(sessao, atual, dados)
+                sem_imagem = dossie.gerar(sessao, atual, dados)
                 flash("Dossiê gerado. Leia o PDF inteiro antes de enviar.", "ok")
+                if sem_imagem:
+                    flash(
+                        f"Páginas de contrato que não abriram: {sem_imagem}. O PDF traz no lugar os"
+                        " dados coletados. Para tentar de novo, gere outro dossiê.",
+                        "erro",
+                    )
             else:
                 flash("Aprove ao menos um indício antes de gerar o dossiê.", "erro")
         return redirect(url_for("caso", regra=regra, ibge=ibge, pessoa_id=pessoa_id) + "#dossies")

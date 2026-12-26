@@ -26,8 +26,8 @@ def tribunal(uf: str) -> str:
     return TRIBUNAIS.get(uf, f"Tribunal de Contas responsável pelos municípios de {uf}")
 
 
-def gerar(sessao: Session, caso: Caso, dados: Path) -> Dossie:
-    """Grava o PDF em `dados/dossies/`. Recebe o caso inteiro e usa só o que foi aprovado."""
+def gerar(sessao: Session, caso: Caso, dados: Path) -> int:
+    """Grava o PDF em `dados/dossies/`, só com o que foi aprovado. Devolve quantas ficaram sem imagem."""
     caso = caso.so_aprovados()
     if not caso.itens:
         raise ValueError("Aprove ao menos um indício antes de gerar o dossiê")
@@ -35,7 +35,8 @@ def gerar(sessao: Session, caso: Caso, dados: Path) -> Dossie:
     with sync_playwright() as p:
         navegador = p.chromium.launch()
         try:
-            pdf = _pdf(navegador, montar_html(caso, criado_em, fotografar(navegador, _paginas(caso))))
+            fotos = fotografar(navegador, _paginas(caso))
+            pdf = _pdf(navegador, montar_html(caso, criado_em, fotos))
         finally:
             navegador.close()
     dossie = Dossie(
@@ -53,7 +54,7 @@ def gerar(sessao: Session, caso: Caso, dados: Path) -> Dossie:
     destino = dados / dossie.caminho
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_bytes(pdf)
-    return dossie
+    return sum(foto["imagem"] is None for foto in fotos.values())
 
 
 def montar_html(caso: Caso, criado_em: str, fotos: dict[str, dict]) -> str:
