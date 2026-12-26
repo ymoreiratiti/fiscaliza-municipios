@@ -293,6 +293,16 @@ def test_carga_incompleta_e_recusada(tmp_path):
         gerar_base(Config(pasta=tmp_path), "2026-11", {})
 
 
+def test_zip_que_sumiu_e_apontado_antes_de_comecar(tmp_path):
+    arquivos = {nome: Arquivo(nome, 1, "", "") for nome in ZIPS}
+    pasta = modulo_carga.pasta_dos_zips(tmp_path, "2026-11")
+    pasta.mkdir(parents=True)
+    for nome in set(ZIPS) - {"Empresas0.zip", "Socios3.zip"}:
+        (pasta / nome).touch()
+    with pytest.raises(modulo_carga.FaltamZips, match=r"Empresas0.zip, Socios3.zip\. Use Clear"):
+        gerar_base(Config(tmp_path), "2026-11", arquivos)
+
+
 def test_base_nova_so_entra_em_uso_na_troca(gerar):
     pasta = gerar.config.pasta
     velha = gerar("2026-10")

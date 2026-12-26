@@ -26,6 +26,7 @@ O Airflow tenta de novo sozinho, com espera entre as tentativas. Se a tarefa fic
 | Tarefa rosa, "Falta coletar" | Nada. A regra roda quando a carga que falta terminar |
 | "O portal mudou" ou "Colunas mudaram" | O portal mudou de formato, e o conector precisa de ajuste. Abra uma issue sem dados pessoais |
 | "mudou na Receita depois de listado" | Use **Clear** em **Listar os arquivos** |
+| "Não estão mais em", com nomes de zips | A pasta `dados/` foi trocada ou apagada no meio da carga. Use **Clear** em **Baixar o arquivo**, com **Downstream** marcado |
 | Tarefa da Receita morre sem mensagem | Faltou memória ou disco. Veja abaixo |
 | `dados/senha.json` não aparece | Veja `docker compose logs airflow` |
 
@@ -46,6 +47,12 @@ As versões antigas não se perdem:
 
 - Um contrato ou uma punição que muda guarda a versão anterior, e o que sai da fonte recebe a data em que saiu.
 - A Receita guarda, a cada mês novo, as mudanças de sócios, endereço, contato, situação, capital e atividade.
+
+## Trocar a pasta do projeto
+
+O histórico do Airflow fica num volume do Docker, e os dados ficam em `dados/`. Ao clonar de novo ou mudar de pasta, leve
+`dados/` junto. Sem ela, o Airflow acha que já coletou o que não está mais lá. Para começar do zero, rode
+`docker compose down -v` antes de ligar.
 
 ## Memória e disco
 

@@ -20,6 +20,10 @@ class ErroNaCarga(RuntimeError):
     pass
 
 
+class FaltamZips(ErroNaCarga):
+    """Os downloads terminaram, mas os arquivos não estão mais na pasta."""
+
+
 def base_atual(pasta: Path) -> Path | None:
     ponteiro = pasta / PONTEIRO
     if not ponteiro.exists():
@@ -120,6 +124,12 @@ def gerar_base(
     faltando = [z for z in ZIPS if z not in arquivos]
     if faltando:
         raise ErroNaFonte(f"A carga {mes} está incompleta. Faltam: {', '.join(faltando)}.")
+    zips = pasta_dos_zips(config.pasta, mes)
+    if sumiram := [z for z in ZIPS if not (zips / z).is_file()]:
+        raise FaltamZips(
+            f"Não estão mais em {zips}: {', '.join(sumiram)}. Use Clear na tarefa Baixar o arquivo, com"
+            " Downstream marcado. Os que estão na pasta não são baixados de novo."
+        )
 
     nova = config.pasta / f"cnpj-{mes}-{datetime.now(UTC):%Y%m%d%H%M%S}.duckdb"
     temporaria = config.pasta / "carga.duckdb.tmp"
@@ -137,7 +147,6 @@ def gerar_base(
             con.execute(f"SET temp_directory = '{trabalho}'")
             _criar_tabelas(con)
             tabela_do_zip = {z: t for t in TABELAS for z in t.zips}
-            zips = pasta_dos_zips(config.pasta, mes)
             for feitos, (nome, arquivo) in enumerate(arquivos.items(), 1):
                 _extrair(zips / nome, csv)
                 linhas, rejeitadas = _carregar_csv(con, tabela_do_zip[nome], csv, arquivo)

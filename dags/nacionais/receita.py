@@ -87,12 +87,18 @@ with DAG(
 
     @task(task_display_name="Gerar e conferir a base", execution_timeout=timedelta(hours=6))
     def gerar_base(mes: str, arquivos: list[dict]) -> str:
+        from airflow.sdk.exceptions import AirflowFailException
+
         from fiscaliza.receita import carga
         from fiscaliza.receita.config import Config
         from fiscaliza.receita.fonte import Arquivo
 
         por_nome = {a["nome"]: Arquivo(**a) for a in arquivos}
-        return carga.gerar_base(Config(RECEITA), mes, por_nome).name
+        try:
+            return carga.gerar_base(Config(RECEITA), mes, por_nome).name
+        except carga.FaltamZips as erro:
+            # Tentar de novo não traz o arquivo de volta.
+            raise AirflowFailException(str(erro)) from erro
 
     @task(task_display_name="Guardar o que mudou desde o mês anterior", execution_timeout=timedelta(hours=3))
     def comparar(mes: str, nova: str) -> dict[str, int] | None:
